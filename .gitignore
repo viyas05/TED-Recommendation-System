@@ -215,6 +215,10 @@ tempCodeRunnerFile.py
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+# TED recommendation project data files
+dataset/*.csv
+dataset/*.rar
+ted_talks_preprocessed.csv
 
 # Streamlit
 .streamlit/secrets.toml
