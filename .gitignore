@@ -57,3 +57,16 @@ tfidf_vectorizer.pkl
 
 # Streamlit secrets
 .streamlit/secrets.toml
+# Generated machine learning files
+*.npy
+*.model
+*.pkl
+
+# Extracted TED dataset
+dataset/ted_main/
+
+# Generated charts
+feature_importance.png
+recommendation_scores.png
+tfidf_vs_bert_comparison.png
+three_model_comparison.png

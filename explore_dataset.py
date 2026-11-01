@@ -1,288 +1,303 @@
 
+from pathlib import Path
+import ast
 import pandas as pd
+import matplotlib.pyplot as plt
 
-# Load the TED Talks dataset
-df = pd.read_csv("dataset/ted_main.csv")
+# --------------------------------------------------
+# 1. PROJECT PATHS
+# --------------------------------------------------
 
-# Display the first five rows
-print("First 5 rows:")
-print(df.head())
+PROJECT_DIR = Path(__file__).resolve().parent
+DATASET_DIR = PROJECT_DIR / "dataset"
 
-# Display column names
-print("\nDataset Columns:")
-print(df.columns.tolist())
+TED_MAIN_PATH = DATASET_DIR / "ted_main" / "ted_main.csv"
+TRANSCRIPTS_PATH = DATASET_DIR / "transcripts.csv"
 
-# Display dataset size
-print("\nDataset Shape:")
-print(df.shape)
+MERGED_PATH = DATASET_DIR / "ted_talks_merged.csv"
+PREPROCESSED_PATH = PROJECT_DIR / "ted_talks_preprocessed.csv"
 
-# Check missing values
-print("\nMissing Values:")
-print(df.isnull().sum())
+print("=" * 60)
+print("TED TALKS DATASET EXPLORATION AND PREPROCESSING")
+print("=" * 60)
 
-print("\n--- Transcript Dataset ---")
+# --------------------------------------------------
+# 2. CHECK INPUT FILES
+# --------------------------------------------------
 
-transcripts = pd.read_csv("dataset/transcripts.csv")
+for file_path in [TED_MAIN_PATH, TRANSCRIPTS_PATH]:
+    if not file_path.exists():
+        raise FileNotFoundError(
+            f"Required dataset file not found: {file_path}"
+        )
 
-print("First 5 rows:")
-print(transcripts.head())
+# --------------------------------------------------
+# 3. LOAD DATASETS
+# --------------------------------------------------
 
-print("\nTranscript columns:")
-print(transcripts.columns.tolist())
+print("\nLoading TED metadata...")
+ted_df = pd.read_csv(TED_MAIN_PATH, encoding="utf-8")
 
-print("\nTranscript dataset size:")
-print(transcripts.shape)
+print("Loading TED transcripts...")
 
-print("\nMissing values:")
-print(transcripts.isnull().sum())
-
-# Match the main dataset with the transcript dataset
-merged = pd.merge(
-    df,
-    transcripts,
-    on="url",
-    how="left"
+# The transcript CSV contains characters that may not
+# be valid UTF-8, so use latin-1 for this file.
+transcripts_df = pd.read_csv(
+    TRANSCRIPTS_PATH,
+    encoding="latin-1",
+    low_memory=False
 )
 
-print("\n--- Merged Dataset ---")
-print("Total rows:", merged.shape[0])
-print("Total columns:", merged.shape[1])
+print("\nTED metadata shape:", ted_df.shape)
+print("Transcript dataset shape:", transcripts_df.shape)
 
-print("\nMissing transcripts:")
-print(merged["transcript"].isnull().sum())
+print("\nMetadata columns:")
+print(ted_df.columns.tolist())
 
-print("\nSample talk with transcript:")
-print(merged[["title", "main_speaker", "transcript"]].head(2))
+print("\nTranscript columns:")
+print(transcripts_df.columns.tolist())
 
-# Save the merged dataset
-merged.to_csv("dataset/ted_talks_merged.csv", index=False)
+# --------------------------------------------------
+# 4. VALIDATE REQUIRED COLUMNS
+# --------------------------------------------------
 
-print("\nMerged dataset saved successfully!")
+for column in ["url", "title", "description", "tags"]:
+    if column not in ted_df.columns:
+        raise ValueError(
+            f"Required column '{column}' is missing from TED metadata."
+        )
 
-print("\n--- URL Duplicate Check ---")
+if "url" not in transcripts_df.columns:
+    raise ValueError(
+        "The transcript dataset does not contain a 'url' column."
+    )
 
-print("Main dataset duplicate URLs:",
-      df["url"].duplicated().sum())
+transcript_column = next(
+    (
+        column
+        for column in ["transcript", "transcripts"]
+        if column in transcripts_df.columns
+    ),
+    None
+)
 
-print("Transcript duplicate URLs:",
-      transcripts["url"].duplicated().sum())
+if transcript_column is None:
+    raise ValueError(
+        "No 'transcript' or 'transcripts' column was found."
+    )
 
-print("Unique transcript URLs:",
-      transcripts["url"].nunique())
+if transcript_column != "transcript":
+    transcripts_df = transcripts_df.rename(
+        columns={transcript_column: "transcript"}
+    )
 
-# Remove duplicate URLs from the transcript dataset
-transcripts_unique = transcripts.drop_duplicates(
-    subset="url",
+# --------------------------------------------------
+# 5. CLEAN URL VALUES
+# --------------------------------------------------
+
+ted_df["url"] = ted_df["url"].astype("string").str.strip()
+transcripts_df["url"] = (
+    transcripts_df["url"].astype("string").str.strip()
+)
+
+ted_df = ted_df.dropna(subset=["url"]).copy()
+transcripts_df = transcripts_df.dropna(subset=["url"]).copy()
+
+# Remove duplicate URLs from the transcript dataset.
+transcripts_df = transcripts_df.drop_duplicates(
+    subset=["url"],
     keep="first"
 )
 
-# Merge the datasets
-merged = pd.merge(
-    df,
-    transcripts_unique,
+# --------------------------------------------------
+# 6. MERGE METADATA AND TRANSCRIPTS
+# --------------------------------------------------
+
+print("\nMerging metadata and transcripts...")
+
+df = pd.merge(
+    ted_df,
+    transcripts_df[["url", "transcript"]],
     on="url",
     how="left",
     validate="one_to_one"
 )
 
-print("\n--- Final Merged Dataset ---")
-print("Total rows:", merged.shape[0])
-print("Total columns:", merged.shape[1])
-print("Missing transcripts:", merged["transcript"].isnull().sum())
+print("Merged dataset shape:", df.shape)
 
-# Save the merged dataset
-merged.to_csv("dataset/ted_talks_merged.csv", index=False)
+df.to_csv(MERGED_PATH, index=False, encoding="utf-8")
+print("Merged dataset saved:", MERGED_PATH)
 
-print("Merged dataset saved successfully!")
+# --------------------------------------------------
+# 7. BASIC DATASET EXPLORATION
+# --------------------------------------------------
 
-# Handle missing values
+print("\nFirst five rows:")
+print(df.head())
 
-# Fill missing speaker occupations
-merged["speaker_occupation"] = merged["speaker_occupation"].fillna("Unknown")
+print("\nDataset information:")
+df.info()
 
-# Check missing values
-print("\nMissing values after handling:")
-print(merged.isnull().sum())
-
-# Save the dataset
-merged.to_csv("dataset/ted_talks_cleaned.csv", index=False)
-
-print("\nCleaned dataset saved successfully!")
-# Check duplicate URLs in the merged dataset
-print("\n--- Duplicate URL Check ---")
-
-print("Total rows:", len(merged))
-print("Unique URLs:", merged["url"].nunique())
-print("Duplicate URLs:", merged["url"].duplicated().sum())
-# Display duplicate transcript URLs
-print("\n--- Duplicate Transcript URLs ---")
-
-duplicates = transcripts[
-    transcripts["url"].duplicated(keep=False)
-].sort_values("url")
-
-print(duplicates[["url", "transcript"]].to_string(index=False))
-# Investigate missing transcripts
-print("\n--- Missing Transcript Analysis ---")
-
-missing_transcripts = merged[merged["transcript"].isna()]
-
-print("Missing transcript count:", len(missing_transcripts))
-
-print("\nSample talks without transcripts:")
+print("\nMissing values before preprocessing:")
 print(
-    missing_transcripts[["title", "main_speaker", "tags"]]
-    .head(10)
-    .to_string(index=False)
+    df.isnull()
+    .sum()
+    .sort_values(ascending=False)
+    .head(15)
 )
-# Handle missing transcripts
-merged["transcript"] = merged["transcript"].fillna("")
 
-print("Missing transcripts after cleaning:",
-      merged["transcript"].isna().sum())
+print("\nFully duplicated rows:", df.duplicated().sum())
+print("Duplicate talk URLs:", df["url"].duplicated().sum())
 
-print("Final dataset shape:", merged.shape)
+print("\nUnique talk titles:", df["title"].nunique())
 
-merged.to_csv("dataset/cleaned_ted_talks.csv", index=False)
-print("Cleaned dataset saved successfully!")
-import pandas as pd
+# --------------------------------------------------
+# 8. CLEAN TEXT COLUMNS
+# --------------------------------------------------
 
-df = pd.read_csv("dataset/cleaned_ted_talks.csv")
+text_columns = ["title", "description", "tags", "transcript"]
 
-print("Dataset columns:")
-print(df.columns.tolist())
+for column in text_columns:
+    df[column] = df[column].fillna("").astype(str)
 
-print("\nTotal columns:", len(df.columns))
-import pandas as pd
+# --------------------------------------------------
+# 9. REMOVE DUPLICATE TALKS
+# --------------------------------------------------
 
-# Load the cleaned dataset
-df = pd.read_csv("dataset/cleaned_ted_talks.csv")
+df = df.drop_duplicates(subset=["url"], keep="first").copy()
 
-print("\n--- Data Types ---")
-print(df.dtypes)
+# --------------------------------------------------
+# 10. PROCESS TAGS
+# --------------------------------------------------
 
-print("\n--- Sample TED Talks ---")
-print(
-    df[["title", "tags", "description", "transcript"]]
-    .head(3)
-    .to_string()
-)
-print("Dataset shape:", df.shape)
-print("\nColumn names:")
-print(df.columns.tolist())
-
-print("\nMissing values:")
-print(df.isnull().sum())
-
-print("\nDuplicate rows:", df.duplicated().sum())
-
-import ast
-import pandas as pd
-import matplotlib.pyplot as plt
-from collections import Counter
-
-# Load your final cleaned dataset
-# Use the existing cleaned DataFrame
-df["duration_minutes"] = df["duration"] / 60
-df["transcript"] = df["transcript"].fillna("")
-
-print("Missing transcripts:", df["transcript"].isna().sum())
-print("Empty transcripts:",
-      df["transcript"].str.strip().eq("").sum())
-
-import ast
-import matplotlib.pyplot as plt
-from collections import Counter
-
-# 1. Talk length distribution
-df["duration_minutes"] = df["duration"] / 60
-
-plt.figure(figsize=(9, 5))
-plt.hist(df["duration_minutes"], bins=30, edgecolor="black")
-plt.title("TED Talk Length Distribution")
-plt.xlabel("Duration (minutes)")
-plt.ylabel("Number of Talks")
-plt.tight_layout()
-plt.savefig("talk_length_distribution.png")
-plt.show()
-
-# 2. Most frequent tags
-tag_counts = Counter()
-
-for value in df["tags"]:
-    try:
-        tags = ast.literal_eval(value) if isinstance(value, str) else value
-        if isinstance(tags, list):
-            tag_counts.update(str(tag).lower() for tag in tags)
-    except (ValueError, SyntaxError):
-        pass
-
-top_tags = tag_counts.most_common(15)
-
-if top_tags:
-    labels, counts = zip(*top_tags)
-
-    plt.figure(figsize=(10, 6))
-    plt.barh(labels[::-1], counts[::-1], edgecolor="black")
-    plt.title("Top 15 TED Talk Tags")
-    plt.xlabel("Number of Talks")
-    plt.ylabel("Tag")
-    plt.tight_layout()
-    plt.savefig("tag_frequency.png")
-    plt.show()
-
-print("Both EDA graphs generated successfully!")
-
-print("\n===== FINAL DATA QUALITY SUMMARY =====")
-
-print("Total TED Talks:", len(df))
-print("Total columns:", df.shape[1])
-print("Duplicate rows:", df.duplicated().sum())
-print("Duplicate URLs:", df["url"].duplicated().sum())
-print("Missing values:\n", df.isnull().sum())
-print("Empty transcripts:",
-      df["transcript"].fillna("").str.strip().eq("").sum())
-
-print("\n===== TALK STATISTICS =====")
-print("Average duration (minutes):",
-      round(df["duration"].mean() / 60, 2))
-print("Median duration (minutes):",
-      round(df["duration"].median() / 60, 2))
-print("Average views:",
-      round(df["views"].mean(), 2))
-
-print("\nWeek 2 EDA summary completed!")
-
-import ast
-
-# Prepare text fields
-for col in ["title", "description", "tags", "transcript"]:
-    df[col] = df[col].fillna("").astype(str)
-
-# Convert tags from list-like text into readable text
 def process_tags(value):
+    """Convert list-like TED tags into readable text."""
+
+    if not isinstance(value, str):
+        return ""
+
     try:
         tags = ast.literal_eval(value)
+
         if isinstance(tags, list):
             return " ".join(str(tag) for tag in tags)
+
     except (ValueError, SyntaxError):
         pass
+
     return value
+
 
 df["tags_text"] = df["tags"].apply(process_tags)
 
-# Combine text for recommendation
+# --------------------------------------------------
+# 11. FEATURE ENGINEERING
+# --------------------------------------------------
+
+# Combine title, description, tags, and transcript
+# into one text feature for the recommendation model.
+
 df["combined_text"] = (
-    df["title"] + " " +
-    df["description"] + " " +
-    df["tags_text"] + " " +
-    df["transcript"]
+    df["title"] + " "
+    + df["description"] + " "
+    + df["tags_text"] + " "
+    + df["transcript"]
 ).str.lower().str.strip()
 
-# Save the dataset
-df.to_csv("ted_talks_preprocessed.csv", index=False)
+# Remove rows without any usable recommendation text.
+df = df[df["combined_text"].ne("")].copy()
 
-print("\nPreprocessed dataset saved!")
-print("Dataset shape:", df.shape)
-print("Empty combined text:", df["combined_text"].eq("").sum())
-print("Output file: ted_talks_preprocessed.csv")
+# --------------------------------------------------
+# 12. FINAL DATA VALIDATION
+# --------------------------------------------------
+
+print("\nMissing values after text cleaning:")
+print(df[text_columns].isnull().sum())
+
+print("\nFinal preprocessed dataset shape:", df.shape)
+
+print("\nSample combined text:")
+if not df.empty:
+    print(df.iloc[0]["combined_text"][:500])
+
+# --------------------------------------------------
+# 13. SAVE PREPROCESSED DATASET
+# --------------------------------------------------
+
+df.to_csv(
+    PREPROCESSED_PATH,
+    index=False,
+    encoding="utf-8"
+)
+
+print("\nPreprocessed dataset saved successfully:")
+print(PREPROCESSED_PATH)
+
+# --------------------------------------------------
+# 14. EDA CHART 1: TALK DURATION
+# --------------------------------------------------
+
+if "duration" in df.columns:
+    duration_minutes = (
+        pd.to_numeric(df["duration"], errors="coerce") / 60
+    )
+
+    duration_minutes = duration_minutes.dropna()
+    duration_minutes = duration_minutes[
+        (duration_minutes >= 0) & (duration_minutes <= 60)
+    ]
+
+    if not duration_minutes.empty:
+        plt.figure(figsize=(8, 5))
+        plt.hist(duration_minutes, bins=30)
+        plt.title("TED Talk Duration Distribution")
+        plt.xlabel("Duration (minutes)")
+        plt.ylabel("Number of Talks")
+        plt.tight_layout()
+
+        chart_path = PROJECT_DIR / "talk_length_distribution.png"
+        plt.savefig(chart_path)
+        plt.close()
+
+        print("\nDuration chart saved:", chart_path)
+
+# --------------------------------------------------
+# 15. EDA CHART 2: MOST FREQUENT TAGS
+# --------------------------------------------------
+
+tag_series = (
+    df["tags_text"]
+    .str.split()
+    .explode()
+    .str.strip()
+)
+
+tag_series = tag_series[tag_series.ne("")]
+
+if not tag_series.empty:
+    top_tags = tag_series.value_counts().head(15)
+
+    plt.figure(figsize=(10, 6))
+    top_tags.sort_values().plot(kind="barh")
+    plt.title("Top 15 TED Talk Tags")
+    plt.xlabel("Frequency")
+    plt.ylabel("Tag")
+    plt.tight_layout()
+
+    chart_path = PROJECT_DIR / "tag_frequency.png"
+    plt.savefig(chart_path)
+    plt.close()
+
+    print("Tag frequency chart saved:", chart_path)
+
+# --------------------------------------------------
+# 16. COMPLETION SUMMARY
+# --------------------------------------------------
+
+print("\n" + "=" * 60)
+print("DATA EXPLORATION AND PREPROCESSING COMPLETED")
+print("=" * 60)
+
+print("Total talks:", len(df))
+print("Preprocessed dataset:", PREPROCESSED_PATH)
+print("\nNext step: Run dataset/recommendation.py")
