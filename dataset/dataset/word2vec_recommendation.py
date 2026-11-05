@@ -1,12 +1,14 @@
 
-
 import pandas as pd
 import numpy as np
 
 from pathlib import Path
 from gensim.models import Word2Vec
 from gensim.utils import simple_preprocess
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.feature_extraction import text
 from sklearn.metrics.pairwise import cosine_similarity
+from sklearn.preprocessing import normalize
 
 
 # ==================================================
@@ -19,10 +21,9 @@ PROJECT_DIR = SCRIPT_DIR.parent.parent
 DATASET_PATH = PROJECT_DIR / "ted_talks_preprocessed.csv"
 
 MODEL_PATH = PROJECT_DIR / "word2vec_model.model"
-
 EMBEDDINGS_PATH = PROJECT_DIR / "word2vec_embeddings.npy"
-
 TITLES_PATH = PROJECT_DIR / "word2vec_titles.npy"
+SIMILARITY_PATH = PROJECT_DIR / "word2vec_similarity.npy"
 
 
 # ==================================================
@@ -32,9 +33,7 @@ TITLES_PATH = PROJECT_DIR / "word2vec_titles.npy"
 print("\nLoading TED Talks dataset...")
 
 if not DATASET_PATH.exists():
-    raise FileNotFoundError(
-        f"Dataset not found: {DATASET_PATH}"
-    )
+    raise FileNotFoundError(DATASET_PATH)
 
 df = pd.read_csv(DATASET_PATH)
 
@@ -42,19 +41,18 @@ required_columns = ["title", "combined_text"]
 
 for column in required_columns:
     if column not in df.columns:
-        raise ValueError(
-            f"Missing required column: {column}"
-        )
+        raise ValueError(f"Missing column: {column}")
 
-# Preserve all rows and original order
 df["title"] = df["title"].fillna("").astype(str)
+df["combined_text"] = df["combined_text"].fillna("").astype(str)
 
-df["combined_text"] = (
-    df["combined_text"].fillna("").astype(str)
-)
+df = df.reset_index(drop=True)
 
-if len(df) == 0:
+if df.empty:
     raise ValueError("Dataset is empty.")
+
+if df["title"].str.strip().eq("").any():
+    raise ValueError("Empty TED Talk titles found.")
 
 texts = df["combined_text"].tolist()
 
@@ -63,25 +61,45 @@ print("Number of TED Talks:", len(df))
 
 
 # ==================================================
-# 3. TOKENIZATION
+# 3. TEXT PREPROCESSING
 # ==================================================
 
-print("\nTokenizing TED Talks...")
+print("\nPreprocessing TED Talks...")
+
+stop_words = set(text.ENGLISH_STOP_WORDS)
+
+def preprocess_text(content):
+
+    tokens = simple_preprocess(
+        str(content),
+        deacc=True,
+        min_len=2,
+        max_len=30
+    )
+
+    return [
+        word for word in tokens
+        if word not in stop_words
+    ]
+
 
 sentences = [
-    simple_preprocess(text, deacc=True)
-    for text in texts
+    preprocess_text(content)
+    for content in texts
 ]
 
 valid_tokens = sum(bool(tokens) for tokens in sentences)
 
-print("Tokenization completed!")
+print("Preprocessing completed!")
 print("Talks containing tokens:", valid_tokens)
 print("Empty-token talks:", len(df) - valid_tokens)
 
+if valid_tokens == 0:
+    raise ValueError("No valid tokens found.")
+
 
 # ==================================================
-# 4. TRAIN WORD2VEC SKIP-GRAM MODEL
+# 4. TRAIN WORD2VEC SKIP-GRAM
 # ==================================================
 
 print("\nTraining Word2Vec model...")
@@ -93,75 +111,143 @@ word2vec_model = Word2Vec(
     min_count=2,
     workers=4,
     sg=1,
-    epochs=20,
+    negative=10,
+    sample=0.0001,
+    epochs=30,
     seed=42
 )
 
 print("Word2Vec training completed!")
+print("Vocabulary size:", len(word2vec_model.wv))
+print("Vector dimensions:", word2vec_model.vector_size)
 
 
 # ==================================================
-# 5. GENERATE TED TALK EMBEDDINGS
+# 5. GENERATE TF-IDF WEIGHTS
 # ==================================================
 
-def get_talk_vector(tokens):
+print("\nGenerating TF-IDF weights...")
 
-    word_vectors = [
-        word2vec_model.wv[word]
-        for word in tokens
-        if word in word2vec_model.wv
-    ]
+processed_texts = [
+    " ".join(tokens)
+    for tokens in sentences
+]
 
-    if not word_vectors:
-        return np.zeros(
-            word2vec_model.vector_size,
-            dtype=np.float32
+tfidf_vectorizer = TfidfVectorizer(
+    lowercase=False,
+    max_features=20000,
+    sublinear_tf=True
+)
+
+tfidf_matrix = tfidf_vectorizer.fit_transform(
+    processed_texts
+)
+
+vocabulary = tfidf_vectorizer.vocabulary_
+idf_values = tfidf_vectorizer.idf_
+
+print("TF-IDF matrix shape:", tfidf_matrix.shape)
+
+
+# ==================================================
+# 6. GENERATE WEIGHTED WORD2VEC EMBEDDINGS
+# ==================================================
+
+print("\nGenerating weighted TED Talk embeddings...")
+
+number_of_talks = len(df)
+vector_size = word2vec_model.vector_size
+
+talk_embeddings = np.zeros(
+    (number_of_talks, vector_size),
+    dtype=np.float32
+)
+
+for talk_index, tokens in enumerate(sentences):
+
+    token_vectors = []
+    token_weights = []
+
+    for word in set(tokens):
+
+        if (
+            word in vocabulary
+            and word in word2vec_model.wv
+        ):
+
+            word_index = vocabulary[word]
+            weight = idf_values[word_index]
+
+            token_vectors.append(
+                word2vec_model.wv[word]
+            )
+
+            token_weights.append(weight)
+
+    if token_vectors:
+
+        weighted_vector = np.average(
+            np.asarray(token_vectors),
+            axis=0,
+            weights=np.asarray(token_weights)
         )
 
-    return np.mean(
-        word_vectors,
-        axis=0
-    ).astype(np.float32)
-
-
-print("\nGenerating TED Talk embeddings...")
-
-talk_embeddings = np.vstack([
-    get_talk_vector(tokens)
-    for tokens in sentences
-])
+        talk_embeddings[talk_index] = weighted_vector
 
 
 # ==================================================
-# 6. VALIDATE EMBEDDINGS
+# 7. VALIDATE EMBEDDINGS
 # ==================================================
 
-if talk_embeddings.ndim != 2:
-    raise ValueError("Embedding matrix must be 2D.")
+print("\nValidating embeddings...")
 
-if talk_embeddings.shape[0] != len(df):
-    raise ValueError(
-        "Embedding count does not match dataset rows!"
-    )
-
-if talk_embeddings.shape[1] != 100:
-    raise ValueError(
-        "Unexpected Word2Vec dimensions!"
-    )
+if talk_embeddings.shape != (
+    number_of_talks,
+    vector_size
+):
+    raise ValueError("Incorrect embedding matrix shape.")
 
 if not np.isfinite(talk_embeddings).all():
+    raise ValueError("Non-finite embedding values found.")
+
+embedding_norms = np.linalg.norm(
+    talk_embeddings,
+    axis=1
+)
+
+zero_indices = np.where(embedding_norms == 0)[0]
+
+if len(zero_indices) > 0:
     raise ValueError(
-        "Embeddings contain invalid values!"
+        f"{len(zero_indices)} talks have zero embeddings. "
+        "Check their text or vocabulary coverage."
     )
 
-print("\nEmbedding validation successful!")
-
+print("Embedding validation successful!")
 print("Embedding matrix shape:", talk_embeddings.shape)
+print("Minimum embedding norm:", float(embedding_norms.min()))
+print("Maximum embedding norm:", float(embedding_norms.max()))
 
 
 # ==================================================
-# 7. SAVE MODEL, EMBEDDINGS AND TITLES
+# 8. NORMALIZE EMBEDDINGS
 # ==================================================
+
+print("\nNormalizing embeddings...")
+
+talk_embeddings = normalize(
+    talk_embeddings,
+    norm="l2"
+).astype(np.float32)
+
+print("Embedding normalization completed!")
+
+
+# ==================================================
+# 9. SAVE MODEL AND EMBEDDINGS
+# ==================================================
+
+print("\nSaving Word2Vec outputs...")
 
 word2vec_model.save(str(MODEL_PATH))
 
@@ -170,21 +256,18 @@ np.save(
     talk_embeddings
 )
 
-# Save titles in exactly the same row order
 np.save(
     TITLES_PATH,
     df["title"].to_numpy(dtype=str)
 )
 
-print("\nFiles saved successfully!")
-
-print("Model:", MODEL_PATH)
-print("Embeddings:", EMBEDDINGS_PATH)
-print("Titles:", TITLES_PATH)
+print("Model saved:", MODEL_PATH)
+print("Embeddings saved:", EMBEDDINGS_PATH)
+print("Titles saved:", TITLES_PATH)
 
 
 # ==================================================
-# 8. CALCULATE COSINE SIMILARITY
+# 10. CALCULATE COSINE SIMILARITY
 # ==================================================
 
 print("\nCalculating cosine similarity...")
@@ -193,13 +276,48 @@ similarity_matrix = cosine_similarity(
     talk_embeddings
 )
 
-print("Similarity matrix created!")
+np.save(
+    SIMILARITY_PATH,
+    similarity_matrix
+)
 
+print("Similarity matrix created!")
 print("Similarity matrix shape:", similarity_matrix.shape)
 
 
 # ==================================================
-# 9. RECOMMENDATION FUNCTION
+# 11. SIMILARITY DIAGNOSTICS
+# ==================================================
+
+print("\n========== SIMILARITY DIAGNOSTICS ==========")
+
+upper_indices = np.triu_indices(
+    number_of_talks,
+    k=1
+)
+
+valid_scores = similarity_matrix[upper_indices]
+
+print("Minimum similarity:", round(float(valid_scores.min()), 4))
+print("Maximum similarity:", round(float(valid_scores.max()), 4))
+print("Mean similarity:", round(float(valid_scores.mean()), 4))
+print("Standard deviation:", round(float(valid_scores.std()), 4))
+
+print("\nSimilarity percentiles:")
+
+for percentile in [10, 25, 50, 75, 90, 95, 99]:
+
+    print(
+        f"{percentile}th percentile:",
+        round(
+            float(np.percentile(valid_scores, percentile)),
+            4
+        )
+    )
+
+
+# ==================================================
+# 12. RECOMMENDATION FUNCTION
 # ==================================================
 
 def recommend_talks(talk_title, top_n=5):
@@ -214,12 +332,12 @@ def recommend_talks(talk_title, top_n=5):
         print("Please enter an exact TED Talk title.")
         return
 
-    talk_index = matches.index[0]
+    talk_index = int(matches.index[0])
 
     scores = similarity_matrix[talk_index].copy()
 
-    # Exclude the selected TED Talk
-    scores[talk_index] = -1
+    # Exclude the selected talk
+    scores[talk_index] = -np.inf
 
     top_indices = np.argsort(scores)[::-1][:top_n]
 
@@ -229,9 +347,10 @@ def recommend_talks(talk_title, top_n=5):
 
     print("Selected TED Talk:", df.iloc[talk_index]["title"])
 
-    for index in top_indices:
+    for rank, index in enumerate(top_indices, start=1):
 
-        print("\nTitle:", df.iloc[index]["title"])
+        print(f"\nRank: {rank}")
+        print("Title:", df.iloc[index]["title"])
 
         print(
             "Cosine similarity:",
@@ -242,7 +361,7 @@ def recommend_talks(talk_title, top_n=5):
 
 
 # ==================================================
-# 10. INTERACTIVE RECOMMENDATION SYSTEM
+# 13. INTERACTIVE RECOMMENDATION SYSTEM
 # ==================================================
 
 def main():
@@ -252,8 +371,9 @@ def main():
     print("======================================")
 
     print("Model: Word2Vec Skip-gram")
-    print("Vector dimensions:", word2vec_model.vector_size)
-    print("Number of TED Talks:", len(df))
+    print("Embedding method: TF-IDF Weighted Word2Vec")
+    print("Vector dimensions:", vector_size)
+    print("Number of TED Talks:", number_of_talks)
 
     print("\nEnter an exact TED Talk title.")
     print("Type 'exit' to close the program.")
@@ -272,11 +392,14 @@ def main():
             print("Please enter a title.")
             continue
 
-        recommend_talks(user_title, top_n=5)
+        recommend_talks(
+            user_title,
+            top_n=5
+        )
 
 
 # ==================================================
-# 11. PROGRAM EXECUTION
+# 14. PROGRAM EXECUTION
 # ==================================================
 
 if __name__ == "__main__":
