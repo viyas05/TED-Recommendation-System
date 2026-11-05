@@ -16,6 +16,8 @@ PROJECT_DIR = SCRIPT_DIR.parent
 
 DATASET_PATH = PROJECT_DIR / "ted_talks_preprocessed.csv"
 MODEL_PATH = PROJECT_DIR / "bert_embeddings.npy"
+TITLES_PATH = PROJECT_DIR / "bert_titles.npy"
+
 
 # ==================================================
 # 2. LOAD DATASET
@@ -44,9 +46,7 @@ df["combined_text"] = (
     df["combined_text"].fillna("").astype(str)
 )
 
-# Do not remove rows here.
-# This ensures embeddings maintain the original dataset order.
-
+# Do not remove rows.
 texts = df["combined_text"].tolist()
 
 if len(texts) == 0:
@@ -112,13 +112,28 @@ print("Embedding matrix shape:", embeddings.shape)
 
 
 # ==================================================
-# 6. SAVE EMBEDDINGS
+# 6. SAVE EMBEDDINGS AND TITLE MAPPING
 # ==================================================
 
+# Preserve exact title order corresponding to embeddings
+titles = df["title"].to_numpy(dtype=str)
+
+# Validate title alignment
+if len(titles) != embeddings.shape[0]:
+    raise ValueError(
+        "Title count does not match embedding count!"
+    )
+
+# Save embeddings
 np.save(MODEL_PATH, embeddings)
 
-print("\nEmbedding matrix saved successfully!")
-print("Saved location:", MODEL_PATH)
+# Save corresponding titles
+np.save(TITLES_PATH, titles)
+
+print("\nBERT embeddings and titles saved successfully!")
+print("Embedding location:", MODEL_PATH)
+print("Title mapping location:", TITLES_PATH)
+print("Number of titles:", len(titles))
 
 
 # ==================================================
@@ -145,7 +160,7 @@ def recommend_talks(query, top_n=5):
         print("Please enter a valid search query.")
         return
 
-    # Generate embedding for the search query
+    # Generate embedding for search query
     query_embedding = model.encode(
         [query],
         convert_to_numpy=True,
@@ -158,7 +173,7 @@ def recommend_talks(query, top_n=5):
         embeddings
     )[0]
 
-    # Identify exact title match, if available
+    # Identify exact title match
     matches = df[
         df["title"].str.casefold() == query.casefold()
     ]
@@ -191,7 +206,7 @@ def recommend_talks(query, top_n=5):
 
         count += 1
 
-        if count == top_n:
+        if count >= top_n:
             break
 
     if count == 0:
@@ -212,8 +227,7 @@ def main():
     print("Embedding dimensions: 384")
     print("Number of TED Talks:", len(df))
 
-    print("\nEnter an exact TED Talk title.")
-    print("You can also enter a search query.")
+    print("\nEnter a TED Talk title or search query.")
     print("Type 'exit' to close the program.")
 
     while True:
