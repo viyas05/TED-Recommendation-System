@@ -1,63 +1,165 @@
-import pandas as pd
-import numpy as np
-from sklearn.model_selection import train_test_split
+from pathlib import Path
 
-# 1. Load preprocessed TED dataset
-DATASET_PATH = "ted_talks_preprocessed.csv"
+import joblib
+import numpy as np
+import pandas as pd
+
+from sklearn.model_selection import train_test_split
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.metrics.pairwise import cosine_similarity
+
+
+# ============================================================
+# 1. PROJECT PATHS
+# ============================================================
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = SCRIPT_DIR.parent
+
+DATASET_PATH = PROJECT_DIR / "ted_talks_preprocessed.csv"
+
+TFIDF_MODEL_PATH = PROJECT_DIR / "module4_tfidf_vectorizer.pkl"
+
+WORD2VEC_SIMILARITY_PATH = (
+    PROJECT_DIR / "module4_word2vec_similarity.npy"
+)
+
+WORD2VEC_TRAIN_TITLES_PATH = (
+    PROJECT_DIR / "module4_word2vec_train_titles.npy"
+)
+
+WORD2VEC_TEST_TITLES_PATH = (
+    PROJECT_DIR / "module4_word2vec_test_titles.npy"
+)
+
+BERT_EMBEDDINGS_PATH = PROJECT_DIR / "bert_embeddings.npy"
+BERT_TITLES_PATH = PROJECT_DIR / "bert_titles.npy"
+
+TFIDF_OUTPUT_PATH = PROJECT_DIR / "module4_test_recommendations.csv"
+HYBRID_OUTPUT_PATH = PROJECT_DIR / "module4_hybrid_recommendations.csv"
+
+
+# ============================================================
+# 2. LOAD AND CLEAN DATASET
+# ============================================================
+
+print("=" * 60)
+print("MODULE 4 - RECOMMENDATION ENGINE")
+print("=" * 60)
+
+if not DATASET_PATH.exists():
+    raise FileNotFoundError(
+        f"Dataset not found: {DATASET_PATH}"
+    )
 
 df = pd.read_csv(DATASET_PATH)
 
-print("Dataset loaded successfully")
-print("Total TED Talks:", len(df))
+print("\nDataset loaded successfully")
+print("Original TED Talks:", len(df))
 
-# 2. Validate required column
-if "combined_text" not in df.columns:
-    raise ValueError("combined_text column is missing")
+required_columns = ["title", "combined_text"]
 
-# 3. Remove empty text records
-df = df.dropna(subset=["combined_text"]).copy()
-df["combined_text"] = df["combined_text"].astype(str).str.strip()
-df = df[df["combined_text"] != ""].reset_index(drop=True)
+for column in required_columns:
+    if column not in df.columns:
+        raise ValueError(
+            f"Required column is missing: {column}"
+        )
 
-# 4. Split dataset (80% training, 20% testing)
+# Apply the same cleaning logic used by the Module 4 Word2Vec script.
+df = df.dropna(
+    subset=["title", "combined_text"]
+).copy()
+
+df["title"] = df["title"].astype(str).str.strip()
+
+df["combined_text"] = (
+    df["combined_text"].astype(str).str.strip()
+)
+
+df = df[
+    (df["title"] != "") &
+    (df["combined_text"] != "")
+].reset_index(drop=True)
+
+if len(df) < 6:
+    raise ValueError(
+        "Not enough valid TED Talks for train-test splitting."
+    )
+
+# IMPORTANT:
+# Preserve each talk's position in the cleaned full dataset.
+# These positions are required to select the correct BERT embeddings.
+df["_dataset_position"] = np.arange(len(df))
+
+print("Valid TED Talks:", len(df))
+
+
+# ============================================================
+# 3. REPRODUCIBLE TRAIN-TEST SPLIT
+# ============================================================
+
 train_df, test_df = train_test_split(
     df,
     test_size=0.20,
     random_state=42
 )
 
-# 5. Display results
+# Reset DataFrame indexes without losing original dataset positions.
+train_df = train_df.reset_index(drop=True)
+test_df = test_df.reset_index(drop=True)
+
 print("\nTRAIN / TEST SPLIT")
 print("Training talks:", len(train_df))
 print("Testing talks:", len(test_df))
 print("Total talks:", len(train_df) + len(test_df))
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
-import joblib
 
-# 6. Train TF-IDF using training data only
+
+# ============================================================
+# 4. TF-IDF TRAINING
+# ============================================================
+
+print("\n" + "=" * 60)
+print("TF-IDF TRAINING")
+print("=" * 60)
+
 vectorizer = TfidfVectorizer(
     stop_words="english",
     max_features=10000
 )
 
-X_train = vectorizer.fit_transform(train_df["combined_text"])
-X_test = vectorizer.transform(test_df["combined_text"])
+# Fit only on training text.
+X_train = vectorizer.fit_transform(
+    train_df["combined_text"]
+)
 
-print("\nTF-IDF TRAINING")
+# Transform test text using the training vocabulary.
+X_test = vectorizer.transform(
+    test_df["combined_text"]
+)
+
 print("Training matrix:", X_train.shape)
 print("Testing matrix:", X_test.shape)
 
-# 7. Calculate test-to-training similarity
-similarity_scores = cosine_similarity(X_test, X_train)
+similarity_scores = cosine_similarity(
+    X_test,
+    X_train
+)
 
-print("Similarity matrix:", similarity_scores.shape)
+print("TF-IDF similarity matrix:", similarity_scores.shape)
 
-# 8. Save trained vectorizer
-joblib.dump(vectorizer, "module4_tfidf_vectorizer.pkl")
+joblib.dump(
+    vectorizer,
+    TFIDF_MODEL_PATH
+)
 
 print("TF-IDF vectorizer saved successfully")
-# 9. Generate Top-5 recommendations for test talks
+
+
+# ============================================================
+# 5. TF-IDF TOP-5 RECOMMENDATIONS
+# ============================================================
+
+print("\nGenerating TF-IDF recommendations...")
 
 recommendation_results = []
 
@@ -65,120 +167,244 @@ for i in range(len(test_df)):
 
     scores = similarity_scores[i]
 
-    # Get top 5 most similar training talks
-    top_indices = scores.argsort()[-5:][::-1]
+    top_indices = np.argsort(-scores)[:5]
 
-    test_title = test_df.iloc[i]["title"]
-
-    for rank, train_index in enumerate(top_indices, start=1):
+    for rank, train_position in enumerate(
+        top_indices,
+        start=1
+    ):
 
         recommendation_results.append({
-            "test_talk": test_title,
+            "test_talk": test_df.iloc[i]["title"],
             "rank": rank,
-            "recommended_talk": train_df.iloc[train_index]["title"],
-            "similarity_score": round(float(scores[train_index]), 4)
+            "recommended_talk": (
+                train_df.iloc[train_position]["title"]
+            ),
+            "similarity_score": round(
+                float(scores[train_position]),
+                4
+            )
         })
 
-# 10. Save recommendations
-recommendations_df = pd.DataFrame(recommendation_results)
+recommendations_df = pd.DataFrame(
+    recommendation_results
+)
 
 recommendations_df.to_csv(
-    "module4_test_recommendations.csv",
+    TFIDF_OUTPUT_PATH,
     index=False
 )
 
-print("\nRECOMMENDATION GENERATION")
+print("\nTF-IDF RECOMMENDATION RESULTS")
 print("Test talks:", len(test_df))
 print("Recommendations per talk: 5")
 print("Total recommendations:", len(recommendations_df))
-print("Saved: module4_test_recommendations.csv")
+print("Saved:", TFIDF_OUTPUT_PATH.name)
 
-# Display one example
-print("\nSAMPLE RECOMMENDATIONS")
+print("\nSAMPLE TF-IDF RECOMMENDATIONS")
 print(recommendations_df.head(5).to_string(index=False))
 
-# 11. HYBRID RECOMMENDATION USING RRF
 
-print("\nLoading Module 4 model outputs...")
+# ============================================================
+# 6. CHECK REQUIRED MODEL FILES
+# ============================================================
 
-# Load leakage-free Word2Vec similarity matrix
+print("\n" + "=" * 60)
+print("LOADING MODULE 4 MODEL OUTPUTS")
+print("=" * 60)
+
+required_files = [
+    WORD2VEC_SIMILARITY_PATH,
+    WORD2VEC_TRAIN_TITLES_PATH,
+    WORD2VEC_TEST_TITLES_PATH,
+    BERT_EMBEDDINGS_PATH,
+    BERT_TITLES_PATH
+]
+
+for file_path in required_files:
+
+    if not file_path.exists():
+        raise FileNotFoundError(
+            f"Required model file not found: {file_path}"
+        )
+
+
+# ============================================================
+# 7. LOAD AND VALIDATE WORD2VEC OUTPUTS
+# ============================================================
+
 word2vec_scores = np.load(
-    "module4_word2vec_similarity.npy"
+    WORD2VEC_SIMILARITY_PATH
 )
 
-# Load existing pretrained BERT embeddings
-bert_embeddings = np.load("bert_embeddings.npy")
-bert_titles = np.load(
-    "bert_titles.npy",
-    allow_pickle=True
-)
-
-# Load Module 4 Word2Vec title alignment files
 word2vec_train_titles = np.load(
-    "module4_word2vec_train_titles.npy",
+    WORD2VEC_TRAIN_TITLES_PATH,
     allow_pickle=True
 )
 
 word2vec_test_titles = np.load(
-    "module4_word2vec_test_titles.npy",
+    WORD2VEC_TEST_TITLES_PATH,
     allow_pickle=True
 )
 
-# Validate Word2Vec title alignment
+# Validate training title alignment.
 if not np.array_equal(
     word2vec_train_titles,
     train_df["title"].to_numpy()
 ):
-    raise ValueError("Word2Vec training title alignment failed")
+    raise ValueError(
+        "Word2Vec training title alignment failed. "
+        "Regenerate Module 4 Word2Vec outputs."
+    )
 
+# Validate testing title alignment.
 if not np.array_equal(
     word2vec_test_titles,
     test_df["title"].to_numpy()
 ):
-    raise ValueError("Word2Vec testing title alignment failed")
+    raise ValueError(
+        "Word2Vec testing title alignment failed. "
+        "Regenerate Module 4 Word2Vec outputs."
+    )
 
-# Validate BERT alignment
+print("Word2Vec title alignment passed")
+print("Word2Vec similarity:", word2vec_scores.shape)
+
+
+# ============================================================
+# 8. LOAD AND VALIDATE BERT EMBEDDINGS
+# ============================================================
+
+print("\nLoading pretrained BERT embeddings...")
+
+bert_embeddings = np.load(
+    BERT_EMBEDDINGS_PATH
+)
+
+bert_titles = np.load(
+    BERT_TITLES_PATH,
+    allow_pickle=True
+)
+
+if bert_embeddings.ndim != 2:
+    raise ValueError(
+        "BERT embeddings must be a two-dimensional matrix."
+    )
+
 if bert_embeddings.shape[0] != len(df):
-    raise ValueError("BERT embedding row count mismatch")
+    raise ValueError(
+        "BERT embedding row count mismatch."
+    )
+
+if not np.isfinite(bert_embeddings).all():
+    raise ValueError(
+        "BERT embeddings contain invalid values."
+    )
 
 if not np.array_equal(
     bert_titles,
     df["title"].to_numpy()
 ):
-    raise ValueError("BERT title alignment failed")
+    raise ValueError(
+        "BERT title alignment failed. "
+        "Check the dataset order used to generate BERT embeddings."
+    )
 
-# Get original dataset row indices
-train_indices = train_df.index.to_numpy()
-test_indices = test_df.index.to_numpy()
+print("BERT title alignment passed")
+print("BERT embedding shape:", bert_embeddings.shape)
 
-# Calculate BERT test-to-training similarity
+
+# ============================================================
+# 9. CALCULATE BERT TEST-TO-TRAIN SIMILARITY
+# ============================================================
+
+print("\nCalculating BERT similarity...")
+
+# Use preserved positions from the cleaned full dataset.
+# Do NOT use the reset DataFrame indexes here.
+train_indices = train_df["_dataset_position"].to_numpy()
+test_indices = test_df["_dataset_position"].to_numpy()
+
+# Verify that the selected BERT rows belong to the correct talks.
+if not np.array_equal(
+    bert_titles[train_indices],
+    train_df["title"].to_numpy()
+):
+    raise ValueError(
+        "BERT training position alignment failed."
+    )
+
+if not np.array_equal(
+    bert_titles[test_indices],
+    test_df["title"].to_numpy()
+):
+    raise ValueError(
+        "BERT testing position alignment failed."
+    )
+
+print("BERT training position alignment passed")
+print("BERT testing position alignment passed")
+
 bert_scores = cosine_similarity(
     bert_embeddings[test_indices],
     bert_embeddings[train_indices]
 )
 
-# Validate all three similarity matrices
-expected_shape = (len(test_df), len(train_df))
+print("BERT similarity matrix:", bert_scores.shape)
 
-for name, scores in [
+
+# ============================================================
+# 10. THREE-MODEL VALIDATION
+# ============================================================
+
+print("\n" + "=" * 60)
+print("THREE-MODEL VALIDATION")
+print("=" * 60)
+
+expected_shape = (
+    len(test_df),
+    len(train_df)
+)
+
+model_matrices = [
     ("TF-IDF", similarity_scores),
     ("Word2Vec", word2vec_scores),
     ("BERT", bert_scores)
-]:
+]
+
+for model_name, scores in model_matrices:
+
     if scores.shape != expected_shape:
         raise ValueError(
-            f"{name} similarity shape mismatch: {scores.shape}"
+            f"{model_name} shape mismatch. "
+            f"Expected {expected_shape}, got {scores.shape}"
         )
 
-print("THREE-MODEL VALIDATION PASSED")
-print("TF-IDF:", similarity_scores.shape)
-print("Word2Vec:", word2vec_scores.shape)
-print("BERT:", bert_scores.shape)
+    if not np.isfinite(scores).all():
+        raise ValueError(
+            f"{model_name} contains invalid values."
+        )
 
-# 12. RECIPROCAL RANK FUSION
-print("\nGenerating hybrid recommendations...")
+    print(
+        f"{model_name} validation passed:",
+        scores.shape
+    )
+
+print("\nTHREE-MODEL VALIDATION PASSED")
+
+
+# ============================================================
+# 11. HYBRID RECOMMENDATION USING RRF
+# ============================================================
+
+print("\n" + "=" * 60)
+print("HYBRID RECOMMENDATION ENGINE")
+print("=" * 60)
+
+print("Models: TF-IDF + Word2Vec + BERT")
 
 k = 60
+
 hybrid_results = []
 
 for i in range(len(test_df)):
@@ -189,8 +415,12 @@ for i in range(len(test_df)):
         bert_scores[i]
     ]
 
-    rrf_scores = np.zeros(len(train_df))
+    rrf_scores = np.zeros(
+        len(train_df),
+        dtype=np.float64
+    )
 
+    # Reciprocal Rank Fusion.
     for scores in model_scores:
 
         ranked_indices = np.argsort(-scores)
@@ -199,7 +429,10 @@ for i in range(len(test_df)):
             ranked_indices,
             start=1
         ):
-            rrf_scores[train_position] += 1 / (k + rank)
+
+            rrf_scores[train_position] += (
+                1.0 / (k + rank)
+            )
 
     top_indices = np.argsort(-rrf_scores)[:5]
 
@@ -207,117 +440,109 @@ for i in range(len(test_df)):
         top_indices,
         start=1
     ):
+
         hybrid_results.append({
             "test_talk": test_df.iloc[i]["title"],
             "rank": rank,
-            "recommended_talk": train_df.iloc[train_position]["title"],
+            "recommended_talk": (
+                train_df.iloc[train_position]["title"]
+            ),
             "rrf_score": round(
                 float(rrf_scores[train_position]),
                 6
             )
         })
 
-# 13. SAVE HYBRID RECOMMENDATIONS
-hybrid_df = pd.DataFrame(hybrid_results)
+
+# ============================================================
+# 12. SAVE HYBRID RECOMMENDATIONS
+# ============================================================
+
+hybrid_df = pd.DataFrame(
+    hybrid_results
+)
 
 hybrid_df.to_csv(
-    "module4_hybrid_recommendations.csv",
+    HYBRID_OUTPUT_PATH,
     index=False
 )
 
-print("\nHYBRID RECOMMENDATION ENGINE")
+print("\nHYBRID RECOMMENDATION RESULTS")
 print("Models combined: TF-IDF + Word2Vec + BERT")
 print("Fusion method: Reciprocal Rank Fusion")
+print("RRF constant:", k)
 print("Training talks:", len(train_df))
 print("Testing talks:", len(test_df))
 print("Recommendations per talk: 5")
 print("Total recommendations:", len(hybrid_df))
-print("Saved: module4_hybrid_recommendations.csv")
+print("Saved:", HYBRID_OUTPUT_PATH.name)
 
 print("\nHYBRID SAMPLE")
 print(hybrid_df.head(5).to_string(index=False))
 
-print("\nMODULE 4 HYBRID ENGINE COMPLETED")
 
+# ============================================================
+# 13. FINAL STRUCTURAL VALIDATION
+# ============================================================
 
-# Load existing Module 3 embeddings
-word2vec_embeddings = np.load("word2vec_embeddings.npy")
-bert_embeddings = np.load("bert_embeddings.npy")
+print("\n" + "=" * 60)
+print("FINAL RECOMMENDATION VALIDATION")
+print("=" * 60)
 
-word2vec_titles = np.load("word2vec_titles.npy", allow_pickle=True)
-bert_titles = np.load("bert_titles.npy", allow_pickle=True)
+expected_recommendations = len(test_df) * 5
 
-# Validate embedding dimensions and title alignment
-for name, embeddings, titles in [
-    ("Word2Vec", word2vec_embeddings, word2vec_titles),
-    ("BERT", bert_embeddings, bert_titles)
-]:
-    if embeddings.shape[0] != len(df):
-        raise ValueError(f"{name} embedding row count mismatch")
+if len(hybrid_df) != expected_recommendations:
+    raise ValueError(
+        "Incorrect total number of hybrid recommendations."
+    )
 
-    if not np.array_equal(titles, df["title"].to_numpy()):
-        raise ValueError(f"{name} title alignment failed")
+if hybrid_df.isnull().any().any():
+    raise ValueError(
+        "Hybrid recommendations contain missing values."
+    )
 
-print("\nTHREE-MODEL VALIDATION PASSED")
+if hybrid_df.duplicated(
+    subset=["test_talk", "recommended_talk"]
+).any():
+    raise ValueError(
+        "Duplicate recommendation pairs detected."
+    )
 
-# Get original dataset row indices
-train_indices = train_df.index.to_numpy()
-test_indices = test_df.index.to_numpy()
+if not hybrid_df["rank"].between(1, 5).all():
+    raise ValueError(
+        "Invalid recommendation ranks detected."
+    )
 
-# Calculate Word2Vec and BERT test-to-training similarities
-word2vec_scores = cosine_similarity(
-    word2vec_embeddings[test_indices],
-    word2vec_embeddings[train_indices]
+if not (hybrid_df["rrf_score"] > 0).all():
+    raise ValueError(
+        "Invalid RRF scores detected."
+    )
+
+recommendation_counts = (
+    hybrid_df.groupby("test_talk").size()
 )
 
-bert_scores = cosine_similarity(
-    bert_embeddings[test_indices],
-    bert_embeddings[train_indices]
-)
+if not (recommendation_counts == 5).all():
+    raise ValueError(
+        "Some test talks do not have exactly five recommendations."
+    )
 
-# RRF: combine rankings from all three models
-k = 60
-hybrid_results = []
+# Verify there are no recommendations from the same dataset position.
+# This is safer than comparing titles, which may not always be unique.
+test_positions = set(test_indices)
+train_positions = set(train_indices)
 
-for i in range(len(test_df)):
+if test_positions.intersection(train_positions):
+    raise ValueError(
+        "Training and testing datasets contain overlapping talks."
+    )
 
-    model_scores = [
-        similarity_scores[i],
-        word2vec_scores[i],
-        bert_scores[i]
-    ]
-
-    rrf_scores = np.zeros(len(train_df))
-
-    for scores in model_scores:
-        ranked_indices = np.argsort(-scores)
-
-        for rank, train_position in enumerate(ranked_indices, start=1):
-            rrf_scores[train_position] += 1 / (k + rank)
-
-    top_indices = np.argsort(-rrf_scores)[:5]
-
-    for rank, train_position in enumerate(top_indices, start=1):
-        hybrid_results.append({
-            "test_talk": test_df.iloc[i]["title"],
-            "rank": rank,
-            "recommended_talk": train_df.iloc[train_position]["title"],
-            "rrf_score": round(float(rrf_scores[train_position]), 6)
-        })
-
-# Save hybrid recommendations
-hybrid_df = pd.DataFrame(hybrid_results)
-
-hybrid_df.to_csv(
-    "module4_hybrid_recommendations.csv",
-    index=False
-)
-
-print("\nHYBRID RECOMMENDATION ENGINE")
-print("Models combined: TF-IDF + Word2Vec + BERT")
-print("Fusion method: Reciprocal Rank Fusion")
 print("Total recommendations:", len(hybrid_df))
-print("Saved: module4_hybrid_recommendations.csv")
+print("Exactly five per test talk: True")
+print("Missing values: 0")
+print("Duplicate recommendation pairs: 0")
+print("Training/testing overlap: 0")
+print("Valid ranks: True")
+print("Positive RRF scores: True")
 
-print("\nHYBRID SAMPLE")
-print(hybrid_df.head(5).to_string(index=False))
+print("\nMODULE 4 HYBRID ENGINE COMPLETED SUCCESSFULLY")
