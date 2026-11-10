@@ -166,4 +166,4 @@ The preprocessed TED Talks dataset and the required pretrained BERT embeddings m
 
 ## 11. Project Status
 
-Modules 1–4 have been developed, with the four-model evaluation completed. Further enhancements and interface development can be undertaken in subsequent stages.
+Modules 1-5 have been developed, with four recommendation models evaluated using multiple metrics. Hybrid RRF was selected as the final recommendation model based on its overall evaluation performance.
