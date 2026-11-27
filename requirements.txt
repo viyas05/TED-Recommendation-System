@@ -1,0 +1,9 @@
+﻿streamlit==1.65.0
+pandas==2.3.3
+numpy==2.2.6
+scikit-learn==1.7.2
+gensim==4.4.0
+joblib==1.6.0
+sentence-transformers==6.2.0
+authlib==1.9.9
+requests==2.34.2

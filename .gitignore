@@ -70,3 +70,33 @@ feature_importance.png
 recommendation_scores.png
 tfidf_vs_bert_comparison.png
 three_model_comparison.png
+# Local application data and user databases
+user_data/
+*.db
+*.db-shm
+*.db-wal
+
+# Local credentials
+.streamlit/secrets.toml
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Local backups and temporary tests
+frontend/home_backup*.py
+frontend/home_before_*.py
+frontend/home *.py
+voice_test.py
+voice_audio_test.py
+voice_chrome_test.py
+README.local-backup.md
+
+# Local browser test assets
+ted_chunk.js
+ted_player.js
+
+# Exclude old application prototypes and backups
+frontend/app.py
+frontend/home_before*.py
+archive/

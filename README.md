@@ -1,68 +1,71 @@
-# Personalized TED Talks Recommendation System Using Machine Learning
+﻿# Personalized TED Talks Recommendation System Using Machine Learning
 
 **Infosys Springboard Virtual Internship 7.0 – AI 4**
 
 ## 1. Project Overview
 
-The Personalized TED Talks Recommendation System recommends TED Talks based on their content, including titles, descriptions, tags and transcripts.
+The Personalized TED Talks Recommendation System is a machine-learning-based application that helps users discover relevant TED Talks using content-based recommendation techniques and personalized user preferences.
 
-The project explores Natural Language Processing (NLP), text vectorization, semantic embeddings and similarity-based recommendation techniques to identify talks with related topics.
+The system analyses TED Talk titles, descriptions, tags and available transcripts. It combines TF-IDF, Word2Vec and BERT models through Reciprocal Rank Fusion (RRF).
 
-## 2. Objectives
+The Streamlit application also personalizes recommendations using user-selected interests and viewing behaviour, including watch history and feedback.
 
-- Prepare and preprocess TED Talks metadata and transcripts.
-- Convert text into numerical feature representations.
-- Develop content-based recommendation models.
-- Compare multiple recommendation approaches.
+## 2. Project Objectives
+
+- Explore and preprocess TED Talks metadata and transcripts.
+- Apply NLP techniques to represent TED Talks as numerical features.
+- Develop and evaluate multiple recommendation models.
+- Combine complementary recommendation models using Hybrid RRF.
+- Build an interactive TED Talks recommendation application.
+- Support user preferences, viewing history and feedback.
 - Evaluate recommendation relevance and diversity.
-- Combine complementary models using a hybrid ranking approach.
 
 ## 3. Technologies Used
 
-- **Programming Language:** Python
-- **Data Processing:** Pandas, NumPy
-- **Machine Learning:** Scikit-learn
-- **Natural Language Processing:** TF-IDF, Word2Vec, BERT
-- **Similarity Measurement:** Cosine Similarity
-- **Recommendation Strategy:** Content-Based Filtering, Reciprocal Rank Fusion (RRF)
-- **Development Environment:** Visual Studio Code
-- **Version Control:** Git and GitHub
+| Area | Technologies |
+|---|---|
+| Programming | Python |
+| Data Processing | Pandas, NumPy |
+| Machine Learning | Scikit-learn |
+| NLP | TF-IDF, Word2Vec, BERT |
+| Semantic Embeddings | Sentence Transformers |
+| Similarity | Cosine Similarity |
+| Hybrid Ranking | Reciprocal Rank Fusion |
+| Application | Streamlit |
+| Authentication | Google OAuth, Authlib |
+| Database | SQLite |
+| Version Control | Git, GitHub |
 
 ## 4. Recommendation Models
 
-The project evaluates four recommendation approaches:
-
 1. **TF-IDF:** Represents talks using term frequency and inverse document frequency.
-2. **Word2Vec:** Learns word embeddings and generates weighted document representations.
+2. **Word2Vec:** Learns word embeddings and creates weighted document representations.
 3. **BERT:** Uses pretrained sentence embeddings to capture contextual semantic information.
-4. **Hybrid RRF:** Combines the rankings from TF-IDF, Word2Vec and BERT using Reciprocal Rank Fusion.
+4. **Hybrid RRF:** Combines rankings from TF-IDF, Word2Vec and BERT using Reciprocal Rank Fusion.
 
-## 5. Module Overview
+The Hybrid RRF model is used as the primary recommendation approach in the application.
 
-| Module | Work completed |
+## 5. Project Modules
+
+| Module | Description |
 |---|---|
 | Module 1 | Dataset understanding and exploration |
 | Module 2 | Data cleaning, merging and preprocessing |
-| Module 3 | Feature engineering and vectorization |
+| Module 3 | Feature engineering and text vectorization |
 | Module 4 | Recommendation engine development and four-model evaluation |
+| Module 5 | Recommendation evaluation, analysis and visualization |
+| Module 6 | Streamlit application and personalized recommendation experience |
 
-## 6. Module 4 Evaluation
+## 6. Module 4 Evaluation Results
 
-The Module 4 experiments use an 80:20 training/testing split:
+The evaluation used an 80:20 train-test split.
 
 - Training talks: 2,040
 - Testing talks: 510
 - Random state: 42
-- Recommendation count: Top 5 per test talk
+- Recommendation count: Top 5
 
-The evaluation compares recommendation relevance and diversity using:
-
-- Precision@5
-- NDCG@5
-- Mean Tag Jaccard Similarity
-- Diversity@5
-
-### Evaluation Results
+### Model comparison
 
 | Model | Precision@5 | NDCG@5 | Mean Tag Jaccard | Diversity@5 |
 |---|---:|---:|---:|---:|
@@ -71,17 +74,51 @@ The evaluation compares recommendation relevance and diversity using:
 | BERT | 0.8894 | 0.4682 | 0.1819 | 0.8531 |
 | **Hybrid RRF** | **0.9149** | **0.4923** | **0.1900** | 0.8437 |
 
-**Key observations:**
+### Key observations
 
 - Hybrid RRF achieved the highest Precision@5, NDCG@5 and Mean Tag Jaccard.
 - Word2Vec achieved the highest Diversity@5.
-- Hybrid RRF provided the strongest tag-based relevance and ranking results in this evaluation.
+- Hybrid RRF demonstrated the strongest overall tag-based relevance and ranking performance in this evaluation.
 
-**Evaluation note:** These metrics use TED Talk topic tags as a relevance proxy. They do not represent human-labelled relevance or actual user satisfaction.
+**Evaluation limitation:** TED Talk topic-tag overlap is used as a relevance proxy. These metrics do not represent human-labelled relevance or actual user satisfaction.
 
-For detailed methodology and validation results, see `dataset/MODULE4_MODEL_EVALUATION_REPORT.md`.
+For detailed methodology, refer to `dataset/MODULE4_MODEL_EVALUATION_REPORT.md` and `MODULE5_EVALUATION_REPORT.md`.
 
-## 7. Project Structure
+## 7. Module 6 – Application Features
+
+The project includes an interactive Streamlit application.
+
+### Main features
+
+- **Home:** Discover recommended TED Talks.
+- **Explore:** Search and filter talks by topic, speaker and duration.
+- **My Watchlist:** Save and manage favourite talks.
+- **My History:** View previously watched talks.
+- **User Profile:** Manage interests and personalization preferences.
+- **Feedback:** Submit recommendation and application feedback.
+- **Models:** Learn about the recommendation approaches.
+- **About:** View project information.
+
+### Personalization
+
+The application uses:
+
+- Explicit interests selected in the user profile.
+- Viewing behaviour and watch history.
+- Watchlist selections.
+- Positive and negative feedback.
+
+These signals are used to adjust recommendation rankings.
+
+### Additional features
+
+- Google authentication.
+- Browser-based voice search using the Web Speech API in supported browsers.
+- TED video embedding and playback.
+- Transcript display when transcript data is available.
+- Semantic search using BERT embeddings.
+
+## 8. Project Structure
 
 ```text
 TED_Recommendation/
@@ -92,78 +129,120 @@ TED_Recommendation/
 │   ├── module4_train_test.py
 │   ├── module4_word2vec.py
 │   ├── module4_four_model_evaluation.py
-│   ├── MODULE4_MODEL_EVALUATION_REPORT.md
-│   └── dataset/
-│       └── word2vec_recommendation.py
+│   ├── module5_evaluation.py
+│   ├── module6_all_talk_recommendations.py
+│   ├── fetch_ted_thumbnails.py
+│   └── MODULE4_MODEL_EVALUATION_REPORT.md
 │
-├── archive/
-│   └── exploratory_scripts/
+├── frontend/
+│   ├── home.py
+│   └── ted_hero.png
 │
-├── module4_test_recommendations.csv
-├── module4_hybrid_recommendations.csv
-├── module4_word2vec.model
-├── module4_word2vec_similarity.npy
-├── module4_word2vec_train.npy
-├── module4_word2vec_test.npy
-├── module4_word2vec_tfidf.pkl
-├── module4_tfidf_vectorizer.pkl
+├── testing/
+│   └── reports/
+│       └── FINAL_TESTING_REPORT.md
 │
-├── ted_talks_preprocessed.csv
+├── module6_all_talk_recommendations.csv
+├── ted_talk_thumbnails.csv
+├── bert_embeddings.npy
+├── bert_titles.npy
+├── requirements.txt
 ├── README.md
 └── .gitignore
 ```
 
-*This is a high-level structure; additional generated artifacts and documentation may also be present.*
+Generated artifacts and local application data may not be included in the repository.
 
-## 8. Running the Module 4 Pipeline
+## 9. Installation and Execution
 
-Create and activate a Python virtual environment:
+### Step 1: Clone the repository
+
+```powershell
+git clone -b student/viyas05 https://github.com/viyas05/TED-Recommendation-System.git
+cd TED-Recommendation-System
+```
+
+### Step 2: Create a virtual environment
 
 ```powershell
 python -m venv venv
 .\venv\Scripts\Activate.ps1
 ```
 
-Install the required packages:
+### Step 3: Install dependencies
 
 ```powershell
-pip install pandas numpy scikit-learn gensim joblib
+pip install -r requirements.txt
 ```
 
-Run the Module 4 Word2Vec training:
+### Step 4: Prepare required data files
+
+Place the following files in their expected locations:
+
+- `dataset/ted_talks_merged.csv`
+- `module6_all_talk_recommendations.csv`
+- `bert_embeddings.npy`
+- `bert_titles.npy`
+
+The optional thumbnail file is:
+
+- `ted_talk_thumbnails.csv`
+
+The TED dataset and generated embedding files must be obtained or generated separately. They are not included in this repository.
+
+### Step 5: Configure Google authentication
+
+For Google login, configure the required OAuth credentials in Streamlit secrets.
+
+Create `.streamlit/secrets.toml` locally and configure the Google provider according to the Streamlit authentication documentation.
+
+**Never commit OAuth client secrets, private keys or tokens.**
+
+The application also uses local SQLite storage for user information and interactions.
+
+### Step 6: Run the application
 
 ```powershell
-python dataset\module4_word2vec.py
+streamlit run frontend/home.py
 ```
 
-Run the recommendation engine:
+## 10. Testing
 
-```powershell
-python dataset\module4_train_test.py
-```
+Functional testing covers application workflows such as:
 
-Run the four-model evaluation:
+- Application launch and navigation.
+- Search and filtering.
+- Recommendation display.
+- TED video and transcript functionality.
+- Watchlist and viewing history.
+- User profile and personalization.
+- Google authentication.
+- Voice search.
+- Feedback submission.
 
-```powershell
-python dataset\module4_four_model_evaluation.py
-```
+Refer to `testing/reports/FINAL_TESTING_REPORT.md` for the testing documentation.
 
-The preprocessed TED Talks dataset and the required pretrained BERT embeddings must be available at the paths expected by the scripts.
+## 11. Limitations
 
-## 9. Limitations
+- The recommendation engine is primarily content-based.
+- Collaborative filtering is not implemented because sufficient collaborative interaction data is unavailable.
+- Topic-tag overlap is an evaluation proxy rather than human relevance assessment.
+- BERT semantic search requires the generated embedding files.
+- Voice search depends on browser support and microphone permissions.
+- Google login requires valid OAuth configuration.
 
-- The current recommendation approach is content-based.
-- Real user interaction data is not available for collaborative filtering.
-- Topic-tag overlap is used as an evaluation proxy.
-- Recommendation quality should also be assessed through human feedback and real user interactions in future work.
+## 12. Future Enhancements
 
-## 10. Future Enhancements
-
-- Develop an interactive recommendation interface.
-- Collect user preferences and feedback.
+- Improve personalization using additional user interaction signals.
 - Explore collaborative filtering when sufficient interaction data becomes available.
-- Improve personalization and evaluate recommendations with user studies.
+- Expand recommendation evaluation using human feedback.
+- Improve semantic search and recommendation explanations.
+- Extend application testing with additional automated test coverage.
 
-## 11. Project Status
+## 13. Project Status
 
-Modules 1-5 have been developed, with four recommendation models evaluated using multiple metrics. Hybrid RRF was selected as the final recommendation model based on its overall evaluation performance.
+Modules 1–5 cover dataset preparation, NLP feature engineering, recommendation model development and evaluation.
+
+Module 6 provides the interactive Streamlit application with Google authentication, TED Talk discovery, watchlist, viewing history, feedback and personalized recommendations.
+
+The Hybrid RRF model is the primary recommendation approach based on the completed offline evaluation.
