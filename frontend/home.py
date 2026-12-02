@@ -1,4 +1,5 @@
-﻿import ast
+import ast
+import re
 import base64
 import hashlib
 import html
@@ -8,15 +9,28 @@ from pathlib import Path
 from urllib.parse import quote, urlparse
 import pandas as pd
 import streamlit as st
+from frontend.services.tedy_ui import render_tedy
 
 
 # =========================================================
 # 1. PATHS AND PAGE CONFIGURATION
 # =========================================================
 ROOT = Path(__file__).resolve().parents[1]
-
+RECOMMENDATION_PATH = (
+    ROOT / "integration_staging" / "v2"
+    / "recommendations" / "hybrid_rrf_v2.csv"
+)
 DATA_PATH = ROOT / "dataset" / "ted_talks_merged.csv"
-RECOMMENDATION_PATH = ROOT / "module6_all_talk_recommendations.csv"
+
+BERT_EMBEDDINGS_PATH = (
+    ROOT / "integration_staging" / "v2"
+    / "models" / "production_bert_embeddings.npy"
+)
+
+BERT_TITLES_PATH = (
+    ROOT / "integration_staging" / "v2"
+    / "models" / "production_bert_titles.npy"
+)
 THUMBNAIL_PATH = ROOT / "ted_talk_thumbnails.csv"
 DATABASE_DIR = ROOT / "user_data"
 DATABASE_PATH = DATABASE_DIR / "ted_app.db"
@@ -722,17 +736,17 @@ initialize_database()
 # 3. LOAD AND VALIDATE PROJECT DATA
 # =========================================================
 @st.cache_data
-def load_data():
+def load_data(recommendation_path=RECOMMENDATION_PATH):
     if not DATA_PATH.exists():
         raise FileNotFoundError(f"Dataset not found: {DATA_PATH}")
 
-    if not RECOMMENDATION_PATH.exists():
+    if not recommendation_path.exists():
         raise FileNotFoundError(
-            f"Recommendation file not found: {RECOMMENDATION_PATH}"
+            f"Recommendation file not found: {recommendation_path}"
         )
 
     talks = pd.read_csv(DATA_PATH)
-    recommendations = pd.read_csv(RECOMMENDATION_PATH)
+    recommendations = pd.read_csv(recommendation_path)
 
     # Load TED thumbnail information when the thumbnail file exists.
     if THUMBNAIL_PATH.exists():
@@ -801,6 +815,11 @@ def load_data():
         )
 
     return talks, recommendations
+try:
+    talks, recommendations = load_data()
+except Exception as error:
+    st.error(f"Unable to load project data: {error}")
+    st.stop()
 
 def normalize_title(title):
     return " ".join(
@@ -809,11 +828,11 @@ def normalize_title(title):
 
 
 @st.cache_data
-def load_bert_artifacts():
+def load_bert_artifacts(
+    embeddings_path=BERT_EMBEDDINGS_PATH,
+    titles_path=BERT_TITLES_PATH,
+):
     import numpy as np
-
-    embeddings_path = ROOT / "bert_embeddings.npy"
-    titles_path = ROOT / "bert_titles.npy"
 
     if not embeddings_path.exists() or not titles_path.exists():
         raise FileNotFoundError(
@@ -848,15 +867,6 @@ def load_semantic_model():
         return None
 
     return sentence_transformers.SentenceTransformer("all-MiniLM-L6-v2")
-
-
-
-try:
-    talks, recommendations = load_data()
-except Exception as error:
-    st.error(f"Unable to load project data: {error}")
-    st.stop()
-
 
 # =========================================================
 # 4. CLEAN DATA FOR DISPLAY
@@ -899,6 +909,27 @@ recommendations["test_talk"] = (
 recommendations["recommended_talk"] = (
     recommendations["recommended_talk"].astype(str).str.strip()
 )
+
+# RECOMMENDATION ANALYTICS
+
+recommendation_total_records = len(recommendations)
+
+recommendation_source_talks = (
+    recommendations["test_talk"].nunique()
+)
+
+recommendation_unique_talks = (
+    recommendations["recommended_talk"].nunique()
+)
+
+top_recommended_talks_df = (
+    recommendations["recommended_talk"]
+    .value_counts()
+    .head(10)
+    .rename_axis("Talk_Title")
+    .reset_index(name="Recommendation_Count")
+)
+
 talks["main_speaker"] = (
     talks["main_speaker"].fillna("Unknown Speaker").astype(str)
 )
@@ -1289,6 +1320,7 @@ footer, #MainMenu {
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
 }
 
+
 .talk-card-unified {
     display: flex;
     flex-direction: column;
@@ -1298,15 +1330,15 @@ footer, #MainMenu {
     box-sizing: border-box;
 }
 
-..talk-card-unified-image {
+.talk-card-unified-image {
     display: block;
     width: 100% !important;
     max-width: none !important;
     height: 180px;
     min-height: 180px;
     object-fit: contain;
-object-position: center center;
-background: #111111;
+    object-position: center center;
+    background: #111111;
     align-self: stretch;
     flex-shrink: 0;
     box-sizing: border-box;
@@ -1321,13 +1353,15 @@ background: #111111;
     overflow: hidden;
 }
 .talk-card-unified .talk-card-content .talk-description {
+    color: #bdbdbd;
+    font-size: 12px;
+    line-height: 1.5;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    -webkit-line-clamp: 5;
+    -webkit-line-clamp: 2;
     overflow: hidden;
-    margin-bottom: 0;
+    margin: 0 0 10px;
 }
-
 .talk-card:hover {
     border-color: #ed2525;
     transform: translateY(-5px);
@@ -1337,8 +1371,7 @@ background: #111111;
 /* TED THUMBNAIL ANIMATION */
 
 div[data-testid="stImage"] img {
-    transition: transform 0.4s ease,
-                filter 0.4s ease;
+    transition: transform 0.4s ease, filter 0.4s ease;
     border-radius: 10px;
 }
 
@@ -1347,33 +1380,34 @@ div[data-testid="stImage"]:hover img {
     filter: brightness(1.08);
 }
 
-    .talk-card-duration {
-        color: #ff4545;
-        font-size: 12px;
-        font-weight: 700;
-        margin-bottom: 9px;
-    }
+.talk-card-duration {
+    color: #ff4545;
+    font-size: 12px;
+    font-weight: 700;
+    margin-bottom: 9px;
+}
 
-    .talk-card h3 {
-        color: #ffffff;
-        font-size: 17px;
-        font-weight: 750;
-        line-height: 1.4;
-        min-height: 48px;
-        margin: 0 0 10px;
-    }
+.talk-card h3 {
+    color: #ffffff;
+    font-size: 17px;
+    font-weight: 750;
+    line-height: 1.4;
+    min-height: 48px;
+    margin: 0 0 10px;
+}
 
-    .talk-card .talk-speaker {
-        color: #ff5555;
-        font-size: 13px;
-        font-weight: 600;
-    }
+.talk-card .talk-speaker {
+    color: #ff5555;
+    font-size: 13px;
+    font-weight: 600;
+}
 
-    .talk-card .talk-description {
-        color: #bdbdbd;
-        font-size: 13px;
-        line-height: 1.5;
-    }
+.talk-card .talk-description {
+    color: #bdbdbd;
+    font-size: 13px;
+    line-height: 1.5;
+}
+
 
 /* Horizontal recommendation carousel */
 .st-key-recommendation_carousel [data-testid="stHorizontalBlock"],
@@ -1502,6 +1536,55 @@ div[data-testid="stImage"]:hover img {
         color: #ffffff;
     }
 
+    /* Professional Google login button */
+    .st-key-google_login_container button {
+        background: #ffffff !important;
+        color: #3c4043 !important;
+        border: 1px solid #dadce0 !important;
+        border-radius: 10px !important;
+        min-height: 48px;
+        font-size: 15px;
+        font-weight: 600;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+        transition: background 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .st-key-google_login_container button p,
+    .st-key-google_login_container button span,
+    .st-key-google_login_container button div {
+        color: #3c4043 !important;
+        visibility: visible !important;
+        opacity: 1 !important;
+        font-size: 15px !important;
+        font-weight: 600 !important;
+    }
+
+    .st-key-google_login_container button::before {
+        display: inline-block !important;
+        flex-shrink: 0;
+    }
+
+    .st-key-google_login_container button::before {
+        content: "G";
+        font-family: Arial, sans-serif;
+        font-size: 20px;
+        font-weight: 700;
+        color: #4285F4;
+        margin-right: 10px;
+    }
+
+    .st-key-google_login_container button:hover {
+        background: #f8faff !important;
+        border-color: #c6dafc !important;
+        color: #202124 !important;
+        box-shadow: 0 2px 5px rgba(0, 0, 0, 0.12);
+    }
+
+    .st-key-google_login_container button:focus-visible {
+        outline: 2px solid #4285F4 !important;
+        outline-offset: 2px;
+    }
+
     [data-testid="stRadio"] label {
         color: #ffffff !important;
     }
@@ -1595,7 +1678,7 @@ def clean_transcript(transcript):
         return ""
 
     # Replace corrupted transcript markers with line breaks
-    cleaned = str(transcript).replace("_é\x89", "\n")
+    cleaned = str(transcript).replace("_Ã©\x89", "\n")
 
     # Remove empty lines and preserve readable formatting
     lines = [
@@ -1621,8 +1704,16 @@ def render_talk_card(
 
     safe_title = safe_text(title)
     safe_speaker = safe_text(speaker)
-    safe_description = safe_text(description[:160])
+    description_text = description.strip()
 
+    sentences = re.split(r'(?<=[.!?])\s+', description_text)
+
+    short_description = sentences[0] if sentences else description_text
+
+    if len(short_description) > 180:
+        short_description = short_description[:177].rsplit(" ", 1)[0] + "..."
+
+    safe_description = safe_text(short_description)
     duration = format_duration(talk["duration"])
 
     # TED thumbnail and talk information
@@ -1664,15 +1755,17 @@ def render_talk_card(
                 )
         st.markdown(
             f"""
+
 <div class="talk-card talk-card-unified">
     {image_markup}
     <div class="talk-card-content">
-        <div class="talk-card-duration">{duration}</div>
         <h3>{safe_title}</h3>
-        <p class="talk-speaker">{safe_speaker}</p>
         <p class="talk-description">{safe_description}</p>
+        <p class="talk-speaker">{safe_speaker}</p>
+        <div class="talk-card-duration">{duration}</div>
     </div>
 </div>
+
             """,
             unsafe_allow_html=True,
         )
@@ -1867,11 +1960,13 @@ def render_auth_page():
 
         st.divider()
 
-        if st.button(
-            "🌐 Continue with Google",
-            use_container_width=True,
-        ):
-            st.login("google")
+        with st.container(key="google_login_container"):
+            if st.button(
+                "Continue with Google",
+                use_container_width=True,
+                key="google_login_button",
+            ):
+                st.login("google")
 
         st.divider()
 
@@ -1948,10 +2043,34 @@ if st.session_state.authenticated_user is None:
     render_auth_page()
     st.stop()
 
+# =========================================================
+# 8A. TEDY FLOATING AI ASSISTANT
+# =========================================================
+render_tedy()
+
+
 
 current_user = st.session_state.authenticated_user
 user_id = current_user["id"]
 username = current_user["username"]
+
+# =========================================================
+# ADMIN ACCESS CONTROL
+# =========================================================
+admin_email = st.secrets.get("admin", {}).get("email", "").strip().lower()
+
+google_email = ""
+email_verified = False
+
+if st.session_state.auth_provider == "google":
+    google_email = st.user.get("email", "").strip().lower()
+    email_verified = st.user.get("email_verified", False)
+
+is_admin = (
+    bool(admin_email)
+    and google_email == admin_email
+    and email_verified
+)
 
 # Load the theme preference for the logged-in user
 if st.session_state.get("theme_user_id") != user_id:
@@ -2117,32 +2236,43 @@ with st.sidebar:
 
     st.divider()
 
-    # MAIN NAVIGATION
+
+        # MAIN NAVIGATION
     st.markdown("### Navigation")
+
+    navigation_pages = [
+        "Home",
+        "Explore",
+        "My Watchlist",
+        "My History",
+        "User Profile",
+        "Feedback",
+        "About",
+    ]
+
+    if is_admin:
+        navigation_pages.append("Models")
+        navigation_pages.append("Admin Dashboard")
+
     selected_page = st.radio(
         "Go to",
-        ["Home", "Explore", "My Watchlist", "My History", "User Profile", "Feedback", "Models", "About"],
+        navigation_pages,
         key="main_navigation",
         label_visibility="collapsed",
     )
 
     st.divider()
 
-
     # LOGOUT
-    if st.button(
-        "🚪 Logout",
-        key="logout_button",
-        use_container_width=True,
-    ):
+    if st.button("🚪 Logout", use_container_width=True):
         st.session_state.authenticated_user = None
         st.session_state.auth_provider = None
+        st.session_state.auth_message = None
 
         if st.user.is_logged_in:
             st.logout()
-        else:
-            st.rerun()
 
+        st.rerun()
 
 # =========================================================
 # 10. HOME PAGE
@@ -2338,8 +2468,9 @@ if selected_page == "Home":
     if selected_talk:
 
         results = recommendations[
-            recommendations["test_talk"] == selected_talk
-        ].sort_values("rank").head(5).copy()
+    recommendations["test_talk"].map(normalize_title)
+    == normalize_title(selected_talk)
+].sort_values("rank").head(5).copy()
 
         refresh_user_topic_preferences(user_id)
 
@@ -2368,8 +2499,9 @@ if selected_page == "Home":
                     )
 
                     details = talks[
-                        talks["title"] == recommended_title
-                    ]
+    talks["title"].map(normalize_title)
+    == normalize_title(recommended_title)
+]
 
                     if not details.empty:
 
@@ -2709,10 +2841,9 @@ elif selected_page == "My History":
             st.caption(f"🕒 Last watched: {item['watched_at']}")
 
             talk_match = talks[
-                talks["title"].astype(str).str.strip()
-                == str(title).strip()
-            ]
-
+    talks["title"].map(normalize_title)
+    == normalize_title(title)
+]
             if not talk_match.empty:
                 render_talk_card(
                     talk_match.iloc[0],
@@ -2841,16 +2972,29 @@ elif selected_page == "User Profile":
         row["topic"].strip().lower() for row in rows
     }
 
-    # Initialize checkbox state from database once per user
+   
+
+    # Initialize checkbox state from database
     profile_state_key = f"profile_interests_initialized_{user_id}"
 
-    if not st.session_state.get(profile_state_key, False):
+    interest_widget_keys = [
+        f"profile_interest_{topic}" for topic in profile_topics
+    ]
+
+    if (
+        not st.session_state.get(profile_state_key, False)
+        or not all(
+            key in st.session_state for key in interest_widget_keys
+        )
+    ):
         for topic in profile_topics:
             st.session_state[f"profile_interest_{topic}"] = (
                 topic in saved_interests
             )
 
         st.session_state[profile_state_key] = True
+
+
 
     st.subheader("🎯 Select Your Interests")
     st.caption("Select as many topics as you like.")
@@ -3031,9 +3175,9 @@ elif selected_page == "Feedback":
 
     for star, col in enumerate(overall_cols, start=1):
         symbol = (
-            "★"
+            "⭐"
             if star <= st.session_state["feedback_overall_rating"]
-            else "☆"
+            else "⚠️"
         )
 
         if col.button(
@@ -3056,9 +3200,9 @@ elif selected_page == "Feedback":
 
     for star, col in enumerate(recommendation_cols, start=1):
         symbol = (
-            "★"
+            "⭐"
             if star <= st.session_state["feedback_recommendation_rating"]
-            else "☆"
+            else "⚠️"
         )
 
         if col.button(
@@ -3100,8 +3244,16 @@ elif selected_page == "Feedback":
             )
             st.success("Thank you! Your feedback has been saved.")
 
+
+
 elif selected_page == "Models":
+
+    if not is_admin:
+        st.error("Access denied. Admin privileges required.")
+        st.stop()
+
     st.title("🤖 Machine Learning Models")
+
     st.write(
         "The project compares text-based recommendation approaches "
         "and combines their rankings using Reciprocal Rank Fusion."
@@ -3163,8 +3315,642 @@ elif selected_page == "Models":
 
 
 # =========================================================
-# 14. ABOUT PAGE
+# ADMIN DASHBOARD
 # =========================================================
+elif selected_page == "Admin Dashboard":
+
+    if not is_admin:
+        st.error("Access denied. Admin privileges required.")
+        st.stop()
+
+    st.title("🔐 Admin Dashboard")
+    st.caption("View feedback submitted by TED Talks users.")
+    # DATASET HEALTH MONITORING
+    raw_dataset_df = pd.read_csv(DATA_PATH)
+    dataset_rows = len(raw_dataset_df)
+    dataset_columns = len(raw_dataset_df.columns)
+
+    dataset_missing_cells = int(raw_dataset_df.isna().sum().sum())
+    dataset_duplicate_rows = int(raw_dataset_df.duplicated().sum())
+
+    dataset_total_cells = dataset_rows * dataset_columns
+
+    dataset_completeness = (
+        ((dataset_total_cells - dataset_missing_cells) / dataset_total_cells) * 100
+        if dataset_total_cells > 0 else 100.0
+    )
+
+    missing_values_df = (
+        raw_dataset_df.isna()
+        .sum()
+        .reset_index()
+    )
+
+    missing_values_df.columns = ["Column", "Missing_Values"]
+
+    missing_values_df = missing_values_df[
+        missing_values_df["Missing_Values"] > 0
+    ].sort_values("Missing_Values", ascending=False)
+
+    # LOAD EXISTING FEEDBACK
+    with get_connection() as connection:
+        # USER ENGAGEMENT ANALYTICS
+        engagement_df = pd.read_sql_query(
+            """
+            SELECT
+                COUNT(*) AS Total_Watch_Clicks,
+                COUNT(DISTINCT user_id) AS Active_Users,
+                COUNT(DISTINCT talk_title) AS Unique_Talks_Viewed
+            FROM watch_events
+            WHERE event_type = 'watch_click'
+            """,
+            connection,
+        )
+
+        total_watchlist = pd.read_sql_query(
+            "SELECT COUNT(*) AS total FROM watchlist",
+            connection,
+        )["total"].iloc[0]
+
+        total_likes = pd.read_sql_query(
+            "SELECT COUNT(*) AS total FROM talk_likes",
+            connection,
+        )["total"].iloc[0]
+        app_df = pd.read_sql_query(
+            """
+            SELECT
+                users.username AS Username,
+                app_feedback.overall_rating AS Overall_Rating,
+                app_feedback.recommendation_rating AS Recommendation_Rating,
+                app_feedback.suggestions AS Suggestions,
+                app_feedback.created_at AS Submitted_At
+            FROM app_feedback
+            JOIN users ON users.id = app_feedback.user_id
+            ORDER BY app_feedback.created_at DESC
+            """,
+            connection,
+        )
+
+        talk_df = pd.read_sql_query(
+            """
+            SELECT
+                users.username AS Username,
+                user_feedback.talk_title AS Talk_Title,
+                user_feedback.feedback AS Feedback,
+                user_feedback.reason AS Reason,
+                user_feedback.created_at AS Submitted_At
+            FROM user_feedback
+            JOIN users ON users.id = user_feedback.user_id
+            ORDER BY user_feedback.created_at DESC
+            """,
+            connection,
+        )
+
+        total_users = pd.read_sql_query(
+            "SELECT COUNT(*) AS total FROM users",
+            connection,
+        )["total"].iloc[0]
+                # POPULAR TED TALKS ANALYTICS
+
+        # Top 10 Most Watched Talks
+        popular_watched_df = pd.read_sql_query(
+            """
+            SELECT
+                talk_title AS Talk_Title,
+                COUNT(*) AS Watch_Clicks
+            FROM watch_events
+            WHERE event_type = 'watch_click'
+            GROUP BY talk_title
+            ORDER BY Watch_Clicks DESC, Talk_Title ASC
+            LIMIT 10
+            """,
+            connection,
+        )
+
+        # Top 10 Most Liked Talks
+        popular_liked_df = pd.read_sql_query(
+            """
+            SELECT
+                talk_title AS Talk_Title,
+                COUNT(*) AS Total_Likes
+            FROM talk_likes
+            GROUP BY talk_title
+            ORDER BY Total_Likes DESC, Talk_Title ASC
+            LIMIT 10
+            """,
+            connection,
+        )
+
+        # Top 10 Most Watchlisted Talks
+        popular_watchlist_df = pd.read_sql_query(
+            """
+            SELECT
+                talk_title AS Talk_Title,
+                COUNT(*) AS Watchlist_Saves
+            FROM watchlist
+            GROUP BY talk_title
+            ORDER BY Watchlist_Saves DESC, Talk_Title ASC
+            LIMIT 10
+            """,
+            connection,
+        )
+
+        # USER ACTIVITY TRENDS
+
+        daily_activity_df = pd.read_sql_query(
+            """
+            SELECT
+                DATE(created_at) AS Activity_Date,
+                COUNT(*) AS Watch_Clicks
+            FROM watch_events
+            WHERE event_type = 'watch_click'
+              AND DATE(created_at) >= DATE('now', '-6 days')
+            GROUP BY DATE(created_at)
+            ORDER BY Activity_Date
+            """,
+            connection,
+        )
+
+        weekly_activity_df = pd.read_sql_query(
+            """
+            SELECT
+                STRFTIME('%Y-W%W', created_at) AS Activity_Week,
+                COUNT(*) AS Watch_Clicks
+            FROM watch_events
+            WHERE event_type = 'watch_click'
+              AND DATE(created_at) >= DATE('now', '-27 days')
+            GROUP BY STRFTIME('%Y-W%W', created_at)
+            ORDER BY Activity_Week
+            """,
+            connection,
+        )
+        
+
+    # OVERVIEW
+    
+    st.subheader("📊 Overview")
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Total Users", int(total_users))
+    col2.metric("Application Feedback", len(app_df))
+    col3.metric("Talk Feedback", len(talk_df))
+
+    if not app_df.empty:
+        col4, col5 = st.columns(2)
+
+        col4.metric(
+            "Average Overall Rating",
+            f"{app_df['Overall_Rating'].mean():.2f} / 5",
+        )
+
+        col5.metric(
+            "Average Recommendation Rating",
+            f"{app_df['Recommendation_Rating'].mean():.2f} / 5",
+        )
+            # USER ENGAGEMENT ANALYTICS
+    st.subheader("📈 User Engagement Analytics")
+    st.caption("Monitor user activity across TED Talks.")
+
+    engagement_col1, engagement_col2, engagement_col3 = st.columns(3)
+
+    engagement_col1.metric(
+        "Active Users",
+        int(engagement_df["Active_Users"].iloc[0]),
+    )
+
+    engagement_col2.metric(
+        "Total Watch Clicks",
+        int(engagement_df["Total_Watch_Clicks"].iloc[0]),
+    )
+
+    engagement_col3.metric(
+        "Unique Talks Viewed",
+        int(engagement_df["Unique_Talks_Viewed"].iloc[0]),
+    )
+
+    engagement_col4, engagement_col5 = st.columns(2)
+
+    engagement_col4.metric("Watchlist Saves", int(total_watchlist))
+    engagement_col5.metric("Total Likes", int(total_likes))
+        # POPULAR TED TALKS ANALYTICS
+    st.subheader("🏆 Popular TED Talks Analytics")
+    st.caption("Discover which TED Talks receive the most user engagement.")
+
+    watched_tab, liked_tab, watchlist_tab = st.tabs(
+        ["🔥 Most Watched", "❤️ Most Liked", "⭐ Most Watchlisted"]
+    )
+
+    with watched_tab:
+        st.markdown("**Top 10 Most Watched TED Talks**")
+
+        if not popular_watched_df.empty:
+            st.dataframe(
+                popular_watched_df,
+                hide_index=True,
+                use_container_width=True,
+            )
+        else:
+            st.info("No watch activity available yet.")
+
+    with liked_tab:
+        st.markdown("**Top 10 Most Liked TED Talks**")
+
+        if not popular_liked_df.empty:
+            st.dataframe(
+                popular_liked_df,
+                hide_index=True,
+                use_container_width=True,
+            )
+        else:
+            st.info("No likes available yet.")
+
+    with watchlist_tab:
+        st.markdown("**Top 10 Most Watchlisted TED Talks**")
+
+        if not popular_watchlist_df.empty:
+            st.dataframe(
+                popular_watchlist_df,
+                hide_index=True,
+                use_container_width=True,
+            )
+        else:
+            st.info("No watchlist activity available yet.")
+
+    st.divider()
+
+    # RECOMMENDATION ANALYTICS
+    st.subheader("🤖 Recommendation Analytics")
+    st.caption("Monitor generated recommendations from the Hybrid RRF system.")
+
+    rec_col1, rec_col2, rec_col3 = st.columns(3)
+
+    rec_col1.metric(
+        "Total Recommendation Records",
+        f"{recommendation_total_records:,}",
+    )
+
+    rec_col2.metric(
+        "Source TED Talks",
+        f"{recommendation_source_talks:,}",
+    )
+
+    rec_col3.metric(
+        "Unique Recommended Talks",
+        f"{recommendation_unique_talks:,}",
+    )
+
+    st.markdown("**🏆 Top 10 Most Recommended TED Talks**")
+
+    if not top_recommended_talks_df.empty:
+        st.dataframe(
+            top_recommended_talks_df,
+            hide_index=True,
+            use_container_width=True,
+        )
+    else:
+        st.info("No recommendation data available yet.")
+
+    st.divider()
+
+    # USER ACTIVITY TRENDS
+    st.subheader("📈 User Activity Trends")
+    st.caption("Track daily and weekly TED Talk watch activity.")
+
+    daily_tab, weekly_tab = st.tabs(["Daily Activity", "Weekly Activity"])
+
+    with daily_tab:
+        st.markdown("**Watch Clicks — Last 7 Days**")
+
+        if not daily_activity_df.empty:
+            st.line_chart(
+                daily_activity_df.set_index("Activity_Date")["Watch_Clicks"]
+            )
+        else:
+            st.info("No daily watch activity available.")
+
+    with weekly_tab:
+        st.markdown("**Watch Clicks — Last 4 Weeks**")
+
+        if not weekly_activity_df.empty:
+            st.bar_chart(
+                weekly_activity_df.set_index("Activity_Week")["Watch_Clicks"]
+            )
+        else:
+            st.info("No weekly watch activity available.")
+
+    st.divider()
+
+
+    
+    # DATASET HEALTH MONITORING
+    st.subheader("🩺 Dataset Health Monitoring")
+    st.caption("Monitor the quality and completeness of the TED Talks dataset.")
+
+    health_col1, health_col2, health_col3 = st.columns(3)
+
+    health_col1.metric("Total TED Talks", f"{dataset_rows:,}")
+    health_col2.metric("Dataset Columns", dataset_columns)
+    health_col3.metric("Missing Cells", f"{dataset_missing_cells:,}")
+
+    health_col4, health_col5 = st.columns(2)
+
+    health_col4.metric("Duplicate Rows", f"{dataset_duplicate_rows:,}")
+    health_col5.metric("Dataset Completeness", f"{dataset_completeness:.2f}%")
+
+    st.markdown("**Column-wise Missing Values**")
+
+    if not missing_values_df.empty:
+        st.dataframe(
+            missing_values_df,
+            hide_index=True,
+            use_container_width=True,
+        )
+    else:
+        st.success("No missing values found in the dataset.")
+
+    st.divider()
+
+
+    
+    # ADVANCED FEEDBACK FILTERS
+    st.subheader("🔎 Feedback Filters")
+    st.caption("Filter submitted feedback by category, keyword, date and rating.")
+
+    with st.container(border=True):
+
+        filter_col1, filter_col2, filter_col3 = st.columns([1, 2, 1])
+
+        with filter_col1:
+            feedback_type = st.selectbox(
+                "Feedback Type",
+                [
+                    "All Feedback",
+                    "Application Feedback",
+                    "TED Talk Feedback",
+                ],
+                key="admin_feedback_type",
+            )
+
+        with filter_col2:
+            search = st.text_input(
+                "Search Feedback",
+                placeholder="Enter username, talk title or feedback...",
+                key="admin_feedback_search",
+            ).strip()
+
+        with filter_col3:
+            rating_filter = st.selectbox(
+                "Overall Rating",
+                ["All", 1, 2, 3, 4, 5],
+                disabled=(feedback_type == "TED Talk Feedback"),
+                key="admin_feedback_rating",
+            )
+
+        st.markdown("**📅 Submission Date Range**")
+
+        app_dates = pd.to_datetime(
+            app_df["Submitted_At"], errors="coerce"
+        ).dropna()
+
+        talk_dates = pd.to_datetime(
+            talk_df["Submitted_At"], errors="coerce"
+        ).dropna()
+
+        all_dates = pd.concat(
+            [app_dates, talk_dates],
+            ignore_index=True,
+        )
+
+        today = pd.Timestamp.today().date()
+
+        if not all_dates.empty:
+            default_start = all_dates.min().date()
+            default_end = all_dates.max().date()
+        else:
+            default_start = today
+            default_end = today
+
+        date_col1, date_col2 = st.columns(2)
+
+        with date_col1:
+            start_date = st.date_input(
+                "From Date",
+                value=default_start,
+                key="admin_feedback_start_date",
+            )
+
+        with date_col2:
+            end_date = st.date_input(
+                "To Date",
+                value=default_end,
+                key="admin_feedback_end_date",
+            )
+
+
+    # PREPARE FILTERED DATA
+    app_filtered = app_df.copy()
+    talk_filtered = talk_df.copy()
+
+    app_filtered["_Date"] = pd.to_datetime(
+        app_filtered["Submitted_At"], errors="coerce"
+    ).dt.date
+
+    talk_filtered["_Date"] = pd.to_datetime(
+        talk_filtered["Submitted_At"], errors="coerce"
+    ).dt.date
+
+    if start_date > end_date:
+        st.warning("From Date cannot be later than To Date.")
+        app_filtered = app_filtered.iloc[0:0]
+        talk_filtered = talk_filtered.iloc[0:0]
+
+    else:
+        app_filtered = app_filtered[
+            app_filtered["_Date"].between(start_date, end_date)
+        ]
+
+        talk_filtered = talk_filtered[
+            talk_filtered["_Date"].between(start_date, end_date)
+        ]
+
+    # SEARCH FILTER
+    if search:
+        app_filtered = app_filtered[
+            app_filtered["Username"].str.contains(
+                search, case=False, na=False
+            )
+            | app_filtered["Suggestions"].fillna("").str.contains(
+                search, case=False, na=False
+            )
+        ]
+
+        talk_filtered = talk_filtered[
+            talk_filtered["Username"].str.contains(
+                search, case=False, na=False
+            )
+            | talk_filtered["Talk_Title"].str.contains(
+                search, case=False, na=False
+            )
+            | talk_filtered["Feedback"].str.contains(
+                search, case=False, na=False
+            )
+            | talk_filtered["Reason"].fillna("").str.contains(
+                search, case=False, na=False
+            )
+        ]
+
+    # RATING FILTER
+    if rating_filter != "All":
+        app_filtered = app_filtered[
+            app_filtered["Overall_Rating"] == rating_filter
+        ]
+
+    # RESULT COUNTS
+    count_col1, count_col2 = st.columns(2)
+
+    count_col1.metric(
+        "Matching Application Feedback",
+        len(app_filtered),
+    )
+
+    count_col2.metric(
+        "Matching Talk Feedback",
+        len(talk_filtered),
+    )
+
+    app_filtered = app_filtered.drop(columns=["_Date"])
+    talk_filtered = talk_filtered.drop(columns=["_Date"])
+
+    st.divider()
+
+   
+    
+    # OVERALL FEEDBACK
+    st.subheader("📝 Overall Feedback")
+
+    # Prepare application feedback
+    app_overall = app_filtered.copy()
+    app_overall.insert(0, "Feedback_Type", "Application")
+    app_overall["Talk_Title"] = ""
+    app_overall["Feedback"] = ""
+
+    # Prepare TED Talk feedback
+    talk_overall = talk_filtered.copy()
+    talk_overall.insert(0, "Feedback_Type", "TED Talk")
+    talk_overall["Overall_Rating"] = float("nan")
+    talk_overall["Recommendation_Rating"] = float("nan")
+    talk_feedback = talk_overall["Feedback"].fillna("").astype(str).str.strip()
+    talk_reason = talk_overall["Reason"].fillna("").astype(str).str.strip()
+
+    talk_overall["Feedback"] = talk_feedback.where(
+        talk_reason.eq(""),
+        talk_feedback + "\nReason: " + talk_reason,
+    )
+
+    talk_overall = talk_overall.drop(columns=["Reason"])
+    talk_overall["Suggestions"] = ""
+
+    # Common table columns
+    feedback_columns = [
+        "Feedback_Type",
+        "Username",
+        "Talk_Title",
+        "Overall_Rating",
+        "Recommendation_Rating",
+        "Suggestions",
+        "Submitted_At",
+    ]
+
+    # Apply selected feedback type
+    if feedback_type == "Application Feedback":
+        overall_feedback = app_overall.reindex(columns=feedback_columns)
+
+    elif feedback_type == "TED Talk Feedback":
+        overall_feedback = talk_overall.reindex(columns=feedback_columns)
+
+    else:
+        overall_feedback = pd.concat(
+            [
+                app_overall.reindex(columns=feedback_columns),
+                talk_overall.reindex(columns=feedback_columns),
+            ],
+            ignore_index=True,
+        )
+
+    # Sort newest feedback first
+    overall_feedback["_Sort_Date"] = pd.to_datetime(
+        overall_feedback["Submitted_At"], errors="coerce"
+    )
+
+    overall_feedback = (
+        overall_feedback
+        .sort_values("_Sort_Date", ascending=False)
+        .drop(columns=["_Sort_Date"])
+    )
+
+    if overall_feedback.empty:
+        st.info("No feedback matches these filters.")
+    else:
+        st.dataframe(
+            overall_feedback,
+            use_container_width=True,
+            height=450,
+            hide_index=True,
+        )
+
+    st.divider()
+
+    
+    # RATINGS ANALYTICS
+    st.subheader("⭐ Ratings Analytics")
+
+    analytics_col1, analytics_col2 = st.columns(2)
+
+    if not app_df.empty:
+        overall_ratings = pd.to_numeric(
+            app_df["Overall_Rating"], errors="coerce"
+        ).dropna()
+
+        recommendation_ratings = pd.to_numeric(
+            app_df["Recommendation_Rating"], errors="coerce"
+        ).dropna()
+
+        overall_counts = (
+            overall_ratings.value_counts()
+            .reindex([1, 2, 3, 4, 5], fill_value=0)
+            .rename_axis("Rating")
+            .rename("Responses")
+        )
+
+        recommendation_counts = (
+            recommendation_ratings.value_counts()
+            .reindex([1, 2, 3, 4, 5], fill_value=0)
+            .rename_axis("Rating")
+            .rename("Responses")
+        )
+
+        with analytics_col1:
+            st.markdown("**Overall Experience**")
+            if not overall_ratings.empty:
+                st.bar_chart(overall_counts)
+            else:
+                st.info("No overall ratings available.")
+
+        with analytics_col2:
+            st.markdown("**Recommendation Quality**")
+            if not recommendation_ratings.empty:
+                st.bar_chart(recommendation_counts)
+            else:
+                st.info("No recommendation ratings available.")
+
+    else:
+        st.info("No ratings available yet.")
+
+    st.caption(
+        "Admin view only. Feedback is displayed from the existing database."
+    )
+
 elif selected_page == "About":
     st.title("About This Project")
 
