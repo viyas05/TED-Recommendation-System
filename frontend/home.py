@@ -183,6 +183,18 @@ def get_connection():
 
 def initialize_database():
     with get_connection() as connection:
+        # Create the base user table before tables that reference users(id).
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT NOT NULL UNIQUE,
+                password_hash TEXT NOT NULL,
+                password_salt TEXT NOT NULL
+            )
+            """
+        )
+
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS app_feedback (
