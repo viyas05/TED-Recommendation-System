@@ -1188,7 +1188,7 @@ if "auth_message_type" not in st.session_state:
 # GOOGLE LOGIN SESSION
 if (
     st.session_state.authenticated_user is None
-    and st.user.is_logged_in
+    and st.user.get("is_logged_in", False)
 ):
     google_sub = st.user.get("sub")
     google_email = st.user.get("email")
@@ -2276,7 +2276,7 @@ with st.sidebar:
         st.session_state.auth_provider = None
         st.session_state.auth_message = None
 
-        if st.user.is_logged_in:
+        if st.user.get("is_logged_in", False):
             st.logout()
 
         st.rerun()
